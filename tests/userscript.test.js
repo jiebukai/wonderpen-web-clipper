@@ -9,7 +9,7 @@ const SCRIPT = fs.readFileSync(path.resolve(__dirname, "../wonderpen-web-clipper
 
 test("用户脚本：公开仓库安装、更新与反馈元数据", () => {
   const raw = "https://raw.githubusercontent.com/jiebukai/wonderpen-web-clipper/main/wonderpen-web-clipper.user.js";
-  assert.match(SCRIPT, /\/\/ @version\s+1\.2\.1\r?\n/);
+  assert.match(SCRIPT, /\/\/ @version\s+1\.2\.2\r?\n/);
   assert.match(SCRIPT, /\/\/ @namespace\s+wonderpen-web-clipper\r?\n/);
   assert.ok(SCRIPT.includes("// @downloadURL  " + raw));
   assert.ok(SCRIPT.includes("// @updateURL    " + raw));
@@ -89,6 +89,12 @@ function bootUserscript(seed, options = {}) {
     if (name === "list_libraries") return [{ libKey: db.libKey, title: "测试库" }];
     if (name === "list_items") return { items: clone(db.tree) };
     if (name === "create_item") {
+      if (!args.relatedItemId) {
+        const node = { id: "new-" + (++seq), title: args.title, children: [] };
+        db.tree.push(node);
+        created.push(clone(args));
+        return clone(node);
+      }
       const parent = findNode(db.tree, args.relatedItemId);
       if (!parent) throw new Error("找不到父文档 " + args.relatedItemId);
       const node = { id: "new-" + (++seq), title: args.title, children: [] };
@@ -531,6 +537,59 @@ test("用户脚本：网址白名单为空时不注入；可从菜单打开设�
   q("closeBtn").click();
   const clearedKey = keydown(window, "KeyJ", "j", { alt: true, shift: true });
   assert.equal(clearedKey.defaultPrevented, false, "清空白名单后不应拦截快捷键");
+  assert.equal(errors.length, 0, "脚本不应产生运行时错误：" + errors.map(String).join("\n"));
+  window.close();
+});
+
+test("用户脚本：排除误识别的章节标题后并入上一章，可恢复并按合并结果上传", async () => {
+  const app = bootUserscript({
+    __exists: true,
+    value: {
+      token: "test-token", port: 8022, target: null, skipExisting: true,
+      allowedUrls: "https://example.test/", chapterRules: "",
+      shortcut: { code: "KeyJ", ctrl: false, alt: true, shift: true },
+    },
+  });
+  const { window, q, created, keydown, waitFor, errors } = app;
+  keydown(window, "KeyJ", "j", { alt: true, shift: true });
+  await waitFor(() => /已连接/.test(q("connText").textContent), "连接成功");
+  const titles = () => Array.from(q("chapterList").querySelectorAll(".ch-title")).map((el) => el.textContent);
+  assert.deepEqual(titles(), ["前言", "第一回 启程", "尾声"]);
+  assert.match(q("summary").textContent, /识别到 3 个章节（按章节标题分章）/);
+  assert.deepEqual(
+    Array.from(q("chapterList").querySelectorAll(".ch-exclude")).map((b) => [b.dataset.index, b.textContent]),
+    [["1", "排除"], ["2", "排除"]],
+    "第一章没有上一章，不应显示排除按钮"
+  );
+
+  q("chapterList").querySelector('.ch-exclude[data-index="2"]').click();
+  assert.match(q("summary").textContent, /识别到 2 个章节（已排除 1 个误识别标题）/);
+  let row = q("chapterList").querySelector('.ch-exclude[data-index="2"]').closest("li");
+  assert.equal(row.className, "excluded");
+  assert.match(row.querySelector(".ch-meta").textContent, /已并入上一章/);
+  assert.equal(row.querySelector(".ch-exclude").textContent, "恢复");
+
+  row.querySelector(".ch-exclude").click();
+  assert.match(q("summary").textContent, /识别到 3 个章节（按章节标题分章）/);
+  assert.equal(q("chapterList").querySelector('.ch-exclude[data-index="2"]').textContent, "排除");
+  q("chapterList").querySelector('.ch-exclude[data-index="2"]').click();
+
+  const titleInput = q("mainTitleInput");
+  titleInput.value = "排除测试书";
+  titleInput.dispatchEvent(new window.Event("input", { bubbles: true, composed: true }));
+  assert.match(q("planHint").textContent, /将新建主文档「排除测试书」，上传 2 篇/);
+  q("uploadBtn").click();
+  await waitFor(() => /上传完成/.test(q("statusMsg").textContent), "上传完成");
+  assert.deepEqual(created.map((c) => c.title), ["排除测试书", "前言", "第一回 启程"]);
+  const merged = created[2].content;
+  assert.match(merged, /第一回正文/);
+  assert.match(merged, /<h2>尾声<\/h2>/);
+  assert.match(merged, /<em>斜体<\/em>/);
+  assert.doesNotMatch(merged, /开场正文/);
+
+  // 重新识别网页后，按新内容重新分章，不沿用旧的排除编号。
+  q("rescanBtn").click();
+  assert.match(q("summary").textContent, /识别到 3 个章节（按章节标题分章）/);
   assert.equal(errors.length, 0, "脚本不应产生运行时错误：" + errors.map(String).join("\n"));
   window.close();
 });

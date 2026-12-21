@@ -189,6 +189,17 @@ test("真实 Chrome：Tampermonkey 用户脚本快捷键唤起、预览、树形
     // 正文里首个章节标题之前的页面标题 / 导语会归入「前言」。
     assert.equal(await q("summary").innerText(), "识别到 4 个章节（按章节标题分章）");
     assert.deepEqual(await q("chapterList").locator(".ch-title").allInnerTexts(), ["前言", "卷首语", "第一回 启程", "尾声"]);
+    assert.equal(await q("chapterList").locator(".ch-exclude").count(), 3, "每个有上一章的章节都应显示排除按钮");
+    const prefaceRow = q("chapterList").locator("li").filter({ hasText: "卷首语" });
+    await prefaceRow.locator(".ch-exclude").click();
+    assert.equal(await q("summary").innerText(), "识别到 3 个章节（已排除 1 个误识别标题）");
+    assert.equal(await prefaceRow.getAttribute("class"), "excluded");
+    assert.match(await prefaceRow.locator(".ch-meta").innerText(), /已并入上一章/);
+    assert.equal(await prefaceRow.locator(".ch-exclude").innerText(), "恢复");
+    await prefaceRow.locator(".ch-exclude").click();
+    assert.equal(await q("summary").innerText(), "识别到 4 个章节（按章节标题分章）");
+    assert.doesNotMatch((await prefaceRow.getAttribute("class")) || "", /excluded/);
+    assert.equal(await prefaceRow.locator(".ch-exclude").innerText(), "排除");
     assert.match(await q("connText").innerText(), /浏览器测试库/);
     const panelLook = await q("panel").evaluate((el) => {
       const s = getComputedStyle(el);

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         妙笔网页剪藏 · WonderPen
 // @namespace    wonderpen-web-clipper
-// @version      1.2.1
+// @version      1.2.2
 // @description  识别当前网页正文，按章节标题分章写入 WonderPen；支持自定义快捷键与章节识别规则。
 // @author       jiebukai
 // @match        http://*/*
@@ -130,18 +130,20 @@
     return (blocks || []).reduce((n, b) => n + normalize(b.text).replace(/\s+/g, "").length, 0);
   }
 
-  function makeDoc(title, blocks) {
+  function makeDoc(title, blocks, index) {
     return {
       title: normalize(title).slice(0, 1000) || "未命名章节",
       html: blocksToHtml(blocks),
       chars: countChars(blocks),
       blocks: blocks.length,
+      index: index || 0,
     };
   }
 
-  function splitArticle(pageTitle, blocks, rules) {
+  function splitArticle(pageTitle, blocks, rules, excluded) {
     const title = normalize(pageTitle).slice(0, 1000) || "未命名文章";
     const isChapterTitle = makeChapterTester(rules);
+    const excludedSet = new Set(Array.from(excluded || []));
     const clean = (Array.isArray(blocks) ? blocks : [])
       .map((b) => ({
         tag: String((b && b.tag) || "p").toLowerCase(),
@@ -170,15 +172,27 @@
     if (!marks.length) {
       const body = clean.slice(start);
       if (!body.length) return { title, hasChapters: false, chapters: [] };
-      return { title, hasChapters: false, chapters: [makeDoc(title, body)] };
+      return { title, hasChapters: false, chapters: [makeDoc(title, body, 0)] };
     }
 
     const chapters = [];
     const preface = clean.slice(start, marks[0]);
-    if (preface.length) chapters.push(makeDoc("前言", preface));
+    if (preface.length) chapters.push(makeDoc("前言", preface, 0));
+    let rawIndex = chapters.length;
     marks.forEach((idx, k) => {
       const end = k + 1 < marks.length ? marks[k + 1] : clean.length;
-      chapters.push(makeDoc(clean[idx].text, clean.slice(idx + 1, end)));
+      const body = clean.slice(idx + 1, end);
+      const current = rawIndex++;
+      // 被排除的“章节标题”其实是上一章的正文：标题行和后面的内容一起归入上一章。
+      if (current > 0 && excludedSet.has(current) && chapters.length) {
+        const prev = chapters[chapters.length - 1];
+        const extra = [clean[idx]].concat(body);
+        prev.html = [prev.html, blocksToHtml(extra)].filter(Boolean).join("\n");
+        prev.chars += countChars(extra);
+        prev.blocks += extra.length;
+      } else {
+        chapters.push(makeDoc(clean[idx].text, body, current));
+      }
     });
     return { title, hasChapters: true, chapters };
   }
@@ -385,10 +399,10 @@ if (typeof module !== "undefined" && module.exports) {
 }
 
 
-  const VERSION = "1.2.1";
+  const VERSION = "1.2.2";
   const STORE_KEY = "wonderpen-web-clipper-userscript";
   const HOST_ID = "wonderpen-web-clipper-userscript-host";
-  const PANEL_CSS = ":host {\n  --bg: #f5f4f8;\n  --card: #ffffff;\n  --text: #1f1c2e;\n  --muted: #6f6a80;\n  --line: #e6e2ef;\n  --accent: #5b46d9;\n  --accent-weak: #efecff;\n  --ok: #16835b;\n  --warn: #a86a12;\n  --err: #c33a3a;\n}\n\n* { box-sizing: border-box; }\n\nbody {\n  width: 420px;\n  margin: 0;\n  padding: 14px;\n  background: var(--bg);\n  color: var(--text);\n  font: 13px/1.55 \"Segoe UI\", \"Microsoft YaHei UI\", \"PingFang SC\", sans-serif;\n}\n\nh1 { margin: 0; font-size: 15px; font-weight: 650; }\n\n.top {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 10px;\n  margin-bottom: 10px;\n}\n\n.brand { display: flex; align-items: center; gap: 9px; }\n\n.logo {\n  display: grid;\n  place-items: center;\n  width: 32px;\n  height: 32px;\n  border-radius: 9px;\n  background: var(--accent);\n  color: #fff;\n  font-size: 16px;\n  font-weight: 700;\n}\n\n.sub { margin: 0; font-size: 11px; color: var(--muted); }\n\n.conn { display: flex; align-items: center; gap: 6px; max-width: 190px; font-size: 12px; color: var(--muted); text-align: right; }\n.dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #b9b5c7; }\n.dot.ok { background: var(--ok); }\n.dot.warn { background: var(--warn); }\n.dot.err { background: var(--err); }\n\n.tabs {\n  display: flex;\n  gap: 4px;\n  margin-bottom: 10px;\n  padding: 3px;\n  border-radius: 9px;\n  background: #e9e6f2;\n}\n.tab {\n  flex: 1;\n  height: 31px;\n  padding: 0 10px;\n  border: 0;\n  border-radius: 7px;\n  background: transparent;\n  color: var(--muted);\n  font: inherit;\n  font-weight: 600;\n  cursor: pointer;\n}\n.tab[aria-selected=\"true\"] {\n  background: #fff;\n  color: var(--accent);\n  box-shadow: 0 1px 3px rgba(31, 28, 46, .14);\n}\n.tab:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }\n\n.card {\n  margin-bottom: 10px;\n  padding: 11px 12px;\n  border: 1px solid var(--line);\n  border-radius: 10px;\n  background: var(--card);\n}\n\n.settings summary { cursor: pointer; font-weight: 600; user-select: none; }\n.settings[open] summary { margin-bottom: 8px; }\n.hint { color: var(--muted); font-size: 11px; font-weight: 400; }\n\n.field { margin-bottom: 8px; }\n.field label, .field-label { display: block; margin-bottom: 3px; color: var(--muted); font-size: 12px; }\n.field input {\n  width: 100%;\n  height: 31px;\n  padding: 4px 8px;\n  border: 1px solid var(--line);\n  border-radius: 7px;\n  background: #fff;\n  color: var(--text);\n  font: inherit;\n}\n.field input:focus, .tree-trigger:focus-visible { outline: 2px solid var(--accent-weak); border-color: var(--accent); }\n.port input { width: 110px; }\n\n.shortcut-row { display: flex; align-items: center; gap: 8px; margin: 8px 0; }\n.shortcut-row kbd {\n  display: flex;\n  flex: 1;\n  align-items: center;\n  min-height: 31px;\n  padding: 5px 9px;\n  border: 1px solid var(--line);\n  border-bottom-width: 2px;\n  border-radius: 7px;\n  background: #faf9fd;\n  color: var(--text);\n  font: 600 12px/1.4 Consolas, \"Microsoft YaHei UI\", monospace;\n}\n.shortcut-row kbd.unset { color: var(--muted); font: inherit; }\n#chapterRulesInput {\n  display: block;\n  width: 100%;\n  min-height: 132px;\n  padding: 8px;\n  border: 1px solid var(--line);\n  border-radius: 7px;\n  background: #fff;\n  color: var(--text);\n  font: 12px/1.55 Consolas, \"Microsoft YaHei UI\", monospace;\n  resize: vertical;\n}\n#chapterRulesInput:focus { outline: 2px solid var(--accent-weak); border-color: var(--accent); }\n.rules-actions { justify-content: space-between; margin-top: 7px; }\n\n.row { display: flex; align-items: center; gap: 8px; }\n.row.head { justify-content: space-between; margin-bottom: 5px; }\n.row label, .label { font-weight: 600; }\n\n.tree-picker { position: relative; flex: 1; min-width: 0; }\n.tree-trigger {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 6px;\n  width: 100%;\n  height: 31px;\n  padding: 4px 8px;\n  border: 1px solid var(--line);\n  border-radius: 7px;\n  background: #fff;\n  color: var(--text);\n  font: inherit;\n  text-align: left;\n  cursor: pointer;\n}\n.tree-trigger-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.tree-caret { flex: none; color: var(--muted); font-size: 11px; transition: transform .12s ease; }\n.tree-trigger[aria-expanded=\"true\"] .tree-caret { transform: rotate(180deg); }\n.tree-menu {\n  position: absolute;\n  z-index: 10;\n  top: calc(100% + 4px);\n  left: 0;\n  right: 0;\n  max-height: 240px;\n  padding: 4px;\n  overflow-y: auto;\n  border: 1px solid var(--line);\n  border-radius: 8px;\n  background: #fff;\n  box-shadow: 0 8px 24px rgba(31, 28, 46, .14);\n}\n.tree-node {\n  display: flex;\n  align-items: center;\n  min-height: 30px;\n  border-radius: 5px;\n  cursor: pointer;\n}\n.tree-node:hover { background: #f5f3fb; }\n.tree-node:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }\n.tree-node[aria-selected=\"true\"] { background: var(--accent-weak); color: var(--accent); font-weight: 600; }\n.tree-twisty {\n  flex: none;\n  display: grid;\n  place-items: center;\n  width: 24px;\n  height: 28px;\n  padding: 0;\n  border: 0;\n  border-radius: 4px;\n  background: transparent;\n  color: var(--muted);\n  font: 10px/1 \"Segoe UI Symbol\", sans-serif;\n  cursor: pointer;\n}\n.tree-twisty:hover { background: #e9e5f4; color: var(--text); }\n.tree-twisty:focus-visible { outline: 2px solid var(--accent); }\n.tree-twisty.placeholder { pointer-events: none; visibility: hidden; }\n.tree-label { flex: 1; min-width: 0; padding: 4px 8px 4px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n\n.btn {\n  height: 31px;\n  padding: 0 12px;\n  border: 1px solid transparent;\n  border-radius: 7px;\n  font: inherit;\n  cursor: pointer;\n}\n.btn:disabled { cursor: not-allowed; opacity: .5; }\n.btn.primary { width: 100%; height: 36px; background: var(--accent); color: #fff; font-weight: 600; }\n.btn.ghost { border-color: var(--line); background: #fff; color: var(--text); }\n.btn.icon { flex: none; width: 32px; padding: 0; border-color: var(--line); background: #fff; font-size: 16px; }\n.btn.link { height: auto; padding: 0; background: none; color: var(--accent); font-size: 12px; }\n.btn.link:disabled { opacity: .4; }\n\n.page-title {\n  margin: 0 0 2px;\n  font-size: 14px;\n  font-weight: 600;\n  overflow-wrap: anywhere;\n  display: -webkit-box;\n  -webkit-line-clamp: 2;\n  -webkit-box-orient: vertical;\n  overflow: hidden;\n}\n.meta { margin: 0 0 6px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }\n.summary { margin: 0 0 4px; color: var(--accent); font-weight: 600; }\n\n.chapters {\n  max-height: 168px;\n  margin: 6px 0 0;\n  padding: 0 0 0 22px;\n  overflow-y: auto;\n  font-size: 12px;\n}\n.chapters li { padding: 3px 0; border-top: 1px dashed var(--line); }\n.chapters li:first-child { border-top: 0; }\n.chapters .ch-title { overflow-wrap: anywhere; }\n.chapters .ch-meta { float: right; margin-left: 8px; color: var(--muted); font-size: 11px; }\n.chapters li.skip .ch-title { color: var(--muted); text-decoration: line-through; }\n\n.check { display: flex; align-items: flex-start; gap: 6px; margin-bottom: 9px; color: var(--muted); font-size: 12px; cursor: pointer; }\n.check input { margin-top: 3px; }\n.msg { margin: 6px 0 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }\n.msg.ok { color: var(--ok); }\n.msg.err { color: var(--err); }\n\n.results { margin: 7px 0 0; padding: 0; list-style: none; max-height: 110px; overflow-y: auto; font-size: 12px; }\n.results li { padding: 2px 0; overflow-wrap: anywhere; }\n.results li.bad { color: var(--err); }\n.results li.good::before { content: \"✓ \"; color: var(--ok); }\n.results li.bad::before { content: \"✗ \"; }\n\n:host { all: initial; }\n.wp-backdrop { position: fixed; inset: 0; z-index: 1; background: rgba(20, 17, 35, .28); pointer-events: auto; }\n.wp-backdrop[hidden], .wp-panel[hidden] { display: none; }\n.wp-panel {\n  position: fixed;\n  top: 12px;\n  right: 12px;\n  z-index: 2;\n  width: 420px;\n  max-width: calc(100vw - 24px);\n  max-height: calc(100vh - 24px);\n  max-height: calc(100dvh - 24px);\n  overflow-y: auto;\n  border: 1px solid rgba(31, 28, 46, .08);\n  border-radius: 14px;\n  background: var(--bg);\n  color: var(--text);\n  box-shadow: 0 18px 50px rgba(20, 17, 35, .28);\n  font: 13px/1.55 \"Segoe UI\", \"Microsoft YaHei UI\", \"PingFang SC\", sans-serif;\n  pointer-events: auto;\n  overscroll-behavior: contain;\n}\n.wp-panel:focus { outline: none; }\n.wp-launcher {\n  position: fixed;\n  right: 18px;\n  bottom: 18px;\n  z-index: 3;\n  display: grid;\n  place-items: center;\n  width: 42px;\n  height: 42px;\n  padding: 0;\n  border: 0;\n  border-radius: 50%;\n  background: #5b46d9;\n  color: #fff;\n  box-shadow: 0 6px 20px rgba(31, 28, 46, .28);\n  font: 700 18px/1 \"Segoe UI\", \"Microsoft YaHei UI\", sans-serif;\n  cursor: grab;\n  touch-action: none;\n  user-select: none;\n  -webkit-user-select: none;\n  pointer-events: auto;\n  transition: transform .12s ease, box-shadow .12s ease;\n}\n.wp-launcher:hover { transform: translateY(-2px); box-shadow: 0 9px 24px rgba(31, 28, 46, .34); }\n.wp-launcher:active { cursor: grabbing; }\n.wp-launcher:focus-visible { outline: 3px solid rgba(91, 70, 217, .38); outline-offset: 3px; }\n.wp-launcher[aria-expanded=\"true\"] { background: #4936bd; }\n.wp-launcher[hidden] { display: none; }\n.wp-launcher:disabled { opacity: .6; cursor: wait; transform: none; }\n.wp-launcher-mark { pointer-events: none; }\n.top-actions { display: flex; align-items: center; gap: 6px; min-width: 0; }\n.top-actions .conn { min-width: 0; }\n.close-btn { flex: none; color: var(--muted); font-size: 18px; line-height: 1; }\n.close-btn:hover { color: var(--text); background: #f5f3fb; }\n.shortcut-row { margin: 4px 0 6px; }\n@media (prefers-reduced-motion: reduce) {\n  .wp-launcher, .tree-caret { transition: none; }\n}\n";
+  const PANEL_CSS = ":host {\n  --bg: #f5f4f8;\n  --card: #ffffff;\n  --text: #1f1c2e;\n  --muted: #6f6a80;\n  --line: #e6e2ef;\n  --accent: #5b46d9;\n  --accent-weak: #efecff;\n  --ok: #16835b;\n  --warn: #a86a12;\n  --err: #c33a3a;\n}\n\n* { box-sizing: border-box; }\n\nbody {\n  width: 420px;\n  margin: 0;\n  padding: 14px;\n  background: var(--bg);\n  color: var(--text);\n  font: 13px/1.55 \"Segoe UI\", \"Microsoft YaHei UI\", \"PingFang SC\", sans-serif;\n}\n\nh1 { margin: 0; font-size: 15px; font-weight: 650; }\n\n.top {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 10px;\n  margin-bottom: 10px;\n}\n\n.brand { display: flex; align-items: center; gap: 9px; }\n\n.logo {\n  display: grid;\n  place-items: center;\n  width: 32px;\n  height: 32px;\n  border-radius: 9px;\n  background: var(--accent);\n  color: #fff;\n  font-size: 16px;\n  font-weight: 700;\n}\n\n.sub { margin: 0; font-size: 11px; color: var(--muted); }\n\n.conn { display: flex; align-items: center; gap: 6px; max-width: 190px; font-size: 12px; color: var(--muted); text-align: right; }\n.dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #b9b5c7; }\n.dot.ok { background: var(--ok); }\n.dot.warn { background: var(--warn); }\n.dot.err { background: var(--err); }\n\n.tabs {\n  display: flex;\n  gap: 4px;\n  margin-bottom: 10px;\n  padding: 3px;\n  border-radius: 9px;\n  background: #e9e6f2;\n}\n.tab {\n  flex: 1;\n  height: 31px;\n  padding: 0 10px;\n  border: 0;\n  border-radius: 7px;\n  background: transparent;\n  color: var(--muted);\n  font: inherit;\n  font-weight: 600;\n  cursor: pointer;\n}\n.tab[aria-selected=\"true\"] {\n  background: #fff;\n  color: var(--accent);\n  box-shadow: 0 1px 3px rgba(31, 28, 46, .14);\n}\n.tab:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }\n\n.card {\n  margin-bottom: 10px;\n  padding: 11px 12px;\n  border: 1px solid var(--line);\n  border-radius: 10px;\n  background: var(--card);\n}\n\n.settings summary { cursor: pointer; font-weight: 600; user-select: none; }\n.settings[open] summary { margin-bottom: 8px; }\n.hint { color: var(--muted); font-size: 11px; font-weight: 400; }\n\n.field { margin-bottom: 8px; }\n.field label, .field-label { display: block; margin-bottom: 3px; color: var(--muted); font-size: 12px; }\n.field input {\n  width: 100%;\n  height: 31px;\n  padding: 4px 8px;\n  border: 1px solid var(--line);\n  border-radius: 7px;\n  background: #fff;\n  color: var(--text);\n  font: inherit;\n}\n.field input:focus, .tree-trigger:focus-visible { outline: 2px solid var(--accent-weak); border-color: var(--accent); }\n.port input { width: 110px; }\n\n.shortcut-row { display: flex; align-items: center; gap: 8px; margin: 8px 0; }\n.shortcut-row kbd {\n  display: flex;\n  flex: 1;\n  align-items: center;\n  min-height: 31px;\n  padding: 5px 9px;\n  border: 1px solid var(--line);\n  border-bottom-width: 2px;\n  border-radius: 7px;\n  background: #faf9fd;\n  color: var(--text);\n  font: 600 12px/1.4 Consolas, \"Microsoft YaHei UI\", monospace;\n}\n.shortcut-row kbd.unset { color: var(--muted); font: inherit; }\n#chapterRulesInput {\n  display: block;\n  width: 100%;\n  min-height: 132px;\n  padding: 8px;\n  border: 1px solid var(--line);\n  border-radius: 7px;\n  background: #fff;\n  color: var(--text);\n  font: 12px/1.55 Consolas, \"Microsoft YaHei UI\", monospace;\n  resize: vertical;\n}\n#chapterRulesInput:focus { outline: 2px solid var(--accent-weak); border-color: var(--accent); }\n.rules-actions { justify-content: space-between; margin-top: 7px; }\n\n.row { display: flex; align-items: center; gap: 8px; }\n.row.head { justify-content: space-between; margin-bottom: 5px; }\n.row label, .label { font-weight: 600; }\n\n.tree-picker { position: relative; flex: 1; min-width: 0; }\n.tree-trigger {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 6px;\n  width: 100%;\n  height: 31px;\n  padding: 4px 8px;\n  border: 1px solid var(--line);\n  border-radius: 7px;\n  background: #fff;\n  color: var(--text);\n  font: inherit;\n  text-align: left;\n  cursor: pointer;\n}\n.tree-trigger-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.tree-caret { flex: none; color: var(--muted); font-size: 11px; transition: transform .12s ease; }\n.tree-trigger[aria-expanded=\"true\"] .tree-caret { transform: rotate(180deg); }\n.tree-menu {\n  position: absolute;\n  z-index: 10;\n  top: calc(100% + 4px);\n  left: 0;\n  right: 0;\n  max-height: 240px;\n  padding: 4px;\n  overflow-y: auto;\n  border: 1px solid var(--line);\n  border-radius: 8px;\n  background: #fff;\n  box-shadow: 0 8px 24px rgba(31, 28, 46, .14);\n}\n.tree-node {\n  display: flex;\n  align-items: center;\n  min-height: 30px;\n  border-radius: 5px;\n  cursor: pointer;\n}\n.tree-node:hover { background: #f5f3fb; }\n.tree-node:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }\n.tree-node[aria-selected=\"true\"] { background: var(--accent-weak); color: var(--accent); font-weight: 600; }\n.tree-twisty {\n  flex: none;\n  display: grid;\n  place-items: center;\n  width: 24px;\n  height: 28px;\n  padding: 0;\n  border: 0;\n  border-radius: 4px;\n  background: transparent;\n  color: var(--muted);\n  font: 10px/1 \"Segoe UI Symbol\", sans-serif;\n  cursor: pointer;\n}\n.tree-twisty:hover { background: #e9e5f4; color: var(--text); }\n.tree-twisty:focus-visible { outline: 2px solid var(--accent); }\n.tree-twisty.placeholder { pointer-events: none; visibility: hidden; }\n.tree-label { flex: 1; min-width: 0; padding: 4px 8px 4px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n\n.btn {\n  height: 31px;\n  padding: 0 12px;\n  border: 1px solid transparent;\n  border-radius: 7px;\n  font: inherit;\n  cursor: pointer;\n}\n.btn:disabled { cursor: not-allowed; opacity: .5; }\n.btn.primary { width: 100%; height: 36px; background: var(--accent); color: #fff; font-weight: 600; }\n.btn.ghost { border-color: var(--line); background: #fff; color: var(--text); }\n.btn.icon { flex: none; width: 32px; padding: 0; border-color: var(--line); background: #fff; font-size: 16px; }\n.btn.link { height: auto; padding: 0; background: none; color: var(--accent); font-size: 12px; }\n.btn.link:disabled { opacity: .4; }\n\n.page-title {\n  margin: 0 0 2px;\n  font-size: 14px;\n  font-weight: 600;\n  overflow-wrap: anywhere;\n  display: -webkit-box;\n  -webkit-line-clamp: 2;\n  -webkit-box-orient: vertical;\n  overflow: hidden;\n}\n.meta { margin: 0 0 6px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }\n.summary { margin: 0 0 4px; color: var(--accent); font-weight: 600; }\n\n.chapters {\n  max-height: 168px;\n  margin: 6px 0 0;\n  padding: 0 0 0 22px;\n  overflow-y: auto;\n  font-size: 12px;\n}\n.chapters li { padding: 3px 0; border-top: 1px dashed var(--line); }\n.chapters li:first-child { border-top: 0; }\n.chapters .ch-title { overflow-wrap: anywhere; }\n.chapters .ch-meta { float: right; margin-left: 8px; color: var(--muted); font-size: 11px; }\n.chapters li.skip .ch-title { color: var(--muted); text-decoration: line-through; }\n.chapters li.excluded .ch-title { color: var(--muted); text-decoration: line-through; }\n.chapters .ch-exclude {\n  margin-left: 6px;\n  padding: 0 5px;\n  border: 1px solid var(--line);\n  border-radius: 4px;\n  background: transparent;\n  color: var(--muted);\n  font: inherit;\n  font-size: 11px;\n  line-height: 17px;\n  cursor: pointer;\n}\n.chapters .ch-exclude:hover { border-color: var(--err); color: var(--err); }\n.chapters li.excluded .ch-exclude:hover { border-color: var(--accent); color: var(--accent); }\n.chapters .ch-exclude:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }\n\n.check { display: flex; align-items: flex-start; gap: 6px; margin-bottom: 9px; color: var(--muted); font-size: 12px; cursor: pointer; }\n.check input { margin-top: 3px; }\n.msg { margin: 6px 0 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }\n.msg.ok { color: var(--ok); }\n.msg.err { color: var(--err); }\n\n.results { margin: 7px 0 0; padding: 0; list-style: none; max-height: 110px; overflow-y: auto; font-size: 12px; }\n.results li { padding: 2px 0; overflow-wrap: anywhere; }\n.results li.bad { color: var(--err); }\n.results li.good::before { content: \"✓ \"; color: var(--ok); }\n.results li.bad::before { content: \"✗ \"; }\n\n:host { all: initial; }\n.wp-backdrop { position: fixed; inset: 0; z-index: 1; background: rgba(20, 17, 35, .28); pointer-events: auto; }\n.wp-backdrop[hidden], .wp-panel[hidden] { display: none; }\n.wp-panel {\n  position: fixed;\n  top: 12px;\n  right: 12px;\n  z-index: 2;\n  width: 420px;\n  max-width: calc(100vw - 24px);\n  max-height: calc(100vh - 24px);\n  max-height: calc(100dvh - 24px);\n  overflow-y: auto;\n  border: 1px solid rgba(31, 28, 46, .08);\n  border-radius: 14px;\n  background: var(--bg);\n  color: var(--text);\n  box-shadow: 0 18px 50px rgba(20, 17, 35, .28);\n  font: 13px/1.55 \"Segoe UI\", \"Microsoft YaHei UI\", \"PingFang SC\", sans-serif;\n  pointer-events: auto;\n  overscroll-behavior: contain;\n}\n.wp-panel:focus { outline: none; }\n.wp-launcher {\n  position: fixed;\n  right: 18px;\n  bottom: 18px;\n  z-index: 3;\n  display: grid;\n  place-items: center;\n  width: 42px;\n  height: 42px;\n  padding: 0;\n  border: 0;\n  border-radius: 50%;\n  background: #5b46d9;\n  color: #fff;\n  box-shadow: 0 6px 20px rgba(31, 28, 46, .28);\n  font: 700 18px/1 \"Segoe UI\", \"Microsoft YaHei UI\", sans-serif;\n  cursor: grab;\n  touch-action: none;\n  user-select: none;\n  -webkit-user-select: none;\n  pointer-events: auto;\n  transition: transform .12s ease, box-shadow .12s ease;\n}\n.wp-launcher:hover { transform: translateY(-2px); box-shadow: 0 9px 24px rgba(31, 28, 46, .34); }\n.wp-launcher:active { cursor: grabbing; }\n.wp-launcher:focus-visible { outline: 3px solid rgba(91, 70, 217, .38); outline-offset: 3px; }\n.wp-launcher[aria-expanded=\"true\"] { background: #4936bd; }\n.wp-launcher[hidden] { display: none; }\n.wp-launcher:disabled { opacity: .6; cursor: wait; transform: none; }\n.wp-launcher-mark { pointer-events: none; }\n.top-actions { display: flex; align-items: center; gap: 6px; min-width: 0; }\n.top-actions .conn { min-width: 0; }\n.close-btn { flex: none; color: var(--muted); font-size: 18px; line-height: 1; }\n.close-btn:hover { color: var(--text); background: #f5f3fb; }\n.shortcut-row { margin: 4px 0 6px; }\n@media (prefers-reduced-motion: reduce) {\n  .wp-launcher, .tree-caret { transition: none; }\n}\n";
   const PANEL_HTML = "<div id=\"backdrop\" class=\"wp-backdrop\" hidden></div>\n<button id=\"launcher\" class=\"wp-launcher\" type=\"button\" aria-label=\"打开妙笔网页剪藏\" aria-expanded=\"false\" aria-controls=\"panel\" title=\"妙笔网页剪藏（Alt+Shift+J）\">\n  <span class=\"wp-launcher-mark\" aria-hidden=\"true\">笔</span>\n</button>\n<div id=\"panel\" class=\"wp-panel\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"clipTitle\" hidden>\n  <header class=\"top\">\n    <div class=\"brand\">\n      <span class=\"logo\" aria-hidden=\"true\">笔</span>\n      <div>\n        <h1 id=\"clipTitle\">妙笔网页剪藏</h1>\n        <p class=\"sub\">网页正文 → WonderPen 分章</p>\n      </div>\n    </div>\n    <div class=\"top-actions\">\n      <div class=\"conn\"><span id=\"connDot\" class=\"dot\"></span><span id=\"connText\">未连接</span></div>\n      <button id=\"closeBtn\" class=\"btn icon close-btn\" type=\"button\" aria-label=\"关闭剪藏窗口\" title=\"关闭\">×</button>\n    </div>\n  </header>\n\n  <nav class=\"tabs\" role=\"tablist\" aria-label=\"剪藏设置\">\n    <button id=\"tabClip\" class=\"tab\" type=\"button\" role=\"tab\" aria-selected=\"true\" aria-controls=\"panelClip\">剪藏</button>\n    <button id=\"tabSettings\" class=\"tab\" type=\"button\" role=\"tab\" aria-selected=\"false\" aria-controls=\"panelSettings\" tabindex=\"-1\">设置</button>\n  </nav>\n\n  <div id=\"panelSettings\" role=\"tabpanel\" aria-labelledby=\"tabSettings\" hidden>\n  <details id=\"settings\" class=\"card settings\">\n    <summary>连接设置 <span class=\"hint\">WonderPen 需已运行并开启 API</span></summary>\n    <div class=\"field\">\n      <label for=\"tokenInput\">API 令牌</label>\n      <input id=\"tokenInput\" type=\"password\" placeholder=\"从 WonderPen 设置里的 API 页面复制\" autocomplete=\"off\" spellcheck=\"false\">\n    </div>\n    <div class=\"field port\">\n      <label for=\"portInput\">本地端口</label>\n      <input id=\"portInput\" type=\"number\" min=\"1\" max=\"65535\" step=\"1\" value=\"8022\">\n    </div>\n    <button id=\"saveBtn\" class=\"btn ghost\" type=\"button\">保存并连接</button>\n    <p id=\"settingsMsg\" class=\"msg\"></p>\n  </details>\n\n  <section class=\"card\" aria-labelledby=\"urlsTitle\">\n    <div class=\"row head\">\n      <label id=\"urlsTitle\" for=\"allowedUrlsInput\" class=\"label\">生效网址</label>\n    </div>\n    <textarea id=\"allowedUrlsInput\" rows=\"3\" maxlength=\"4000\" spellcheck=\"false\" placeholder=\"每行一个网址，例如：https://www.cool18.com/\"></textarea>\n    <div class=\"row rules-actions\">\n      <button id=\"saveUrlsBtn\" class=\"btn ghost\" type=\"button\">保存网址</button>\n      <span id=\"urlsState\" class=\"hint\"></span>\n    </div>\n    <p class=\"hint\">只有匹配的网页才会注入脚本并显示悬浮按钮。每行一个 http/https 网址；留空则全部网页都不注入。填写网站地址可匹配该站全部页面，填写具体路径可匹配该路径及其子路径，带 ? 查询参数的网址精确匹配。保存后立即生效；在未生效的网页可从 Tampermonkey 菜单重新打开设置。</p>\n    <p id=\"urlsMsg\" class=\"msg\" role=\"status\"></p>\n  </section>\n\n  <section class=\"card\" aria-labelledby=\"shortcutTitle\">\n    <div class=\"row head\">\n      <span id=\"shortcutTitle\" class=\"label\">唤起快捷键</span>\n      <button id=\"shortcutResetBtn\" class=\"btn link\" type=\"button\">恢复默认</button>\n    </div>\n    <div class=\"shortcut-row\">\n      <kbd id=\"shortcutKeys\">Alt+Shift+J</kbd>\n      <button id=\"shortcutBtn\" class=\"btn ghost\" type=\"button\">修改快捷键</button>\n    </div>\n    <p class=\"hint\">在要剪藏的网页上按这组快捷键即可打开窗口。点「修改快捷键」后直接按新的组合键（至少包含 Ctrl 或 Alt，不要用 Ctrl+Alt），按 Esc 取消。</p>\n    <p id=\"shortcutMsg\" class=\"msg\" role=\"status\"></p>\n  </section>\n\n  <section class=\"card\" aria-labelledby=\"launcherTitle\">\n    <div class=\"row head\">\n      <span id=\"launcherTitle\" class=\"label\">悬浮按钮</span>\n    </div>\n    <label class=\"check\">\n      <input id=\"showLauncher\" type=\"checkbox\" checked>\n      <span>在网页右下角显示悬浮按钮（可拖动位置）</span>\n    </label>\n    <p class=\"hint\">开启后点击右下角「笔」按钮即可打开剪藏窗口；关闭后仍可用快捷键或 Tampermonkey 菜单打开。按钮位置会自动记住。</p>\n  </section>\n\n  <section class=\"card\" aria-labelledby=\"rulesTitle\">\n    <div class=\"row head\">\n      <label id=\"rulesTitle\" for=\"chapterRulesInput\" class=\"label\">章节标题识别规则</label>\n      <button id=\"resetRulesBtn\" class=\"btn link\" type=\"button\">恢复内置默认</button>\n    </div>\n    <textarea id=\"chapterRulesInput\" rows=\"8\" maxlength=\"4000\" spellcheck=\"false\" placeholder=\"每行一条，例如：第1章、1、、（1）\"></textarea>\n    <div class=\"row rules-actions\">\n      <button id=\"saveRulesBtn\" class=\"btn ghost\" type=\"button\">保存并应用</button>\n      <span id=\"rulesState\" class=\"hint\"></span>\n    </div>\n    <p class=\"hint\">每行一条，也可用逗号、分号分隔。模板里的数字（如「第1章」「第一章」「一章」「1、」「（1）」）代表任意编号，也可写 * 或 {编号}；其余文字按原样匹配。留空保存则恢复内置规则。</p>\n    <p id=\"rulesMsg\" class=\"msg\" role=\"status\"></p>\n  </section>\n  </div>\n\n  <div id=\"panelClip\" role=\"tabpanel\" aria-labelledby=\"tabClip\">\n  <section class=\"card\">\n    <div class=\"row head\">\n      <span class=\"label\">上传到</span>\n      <span id=\"libText\" class=\"hint\"></span>\n    </div>\n    <div class=\"field\">\n      <label for=\"mainTitleInput\">主文档名称</label>\n      <input id=\"mainTitleInput\" type=\"text\" maxlength=\"1000\" placeholder=\"输入主文档名，例如：斗破苍穹\" autocomplete=\"off\" spellcheck=\"false\">\n    </div>\n    <div class=\"field\">\n      <span class=\"field-label\" id=\"parentLabel\">存放位置</span>\n      <div class=\"row\">\n        <div class=\"tree-picker\" id=\"parentPicker\">\n          <button id=\"parentTrigger\" class=\"tree-trigger\" type=\"button\" aria-haspopup=\"tree\" aria-expanded=\"false\" aria-controls=\"parentMenu\" aria-labelledby=\"parentLabel parentTriggerText\">\n            <span id=\"parentTriggerText\" class=\"tree-trigger-text\">根目录（不放进其他文档）</span>\n            <span class=\"tree-caret\" aria-hidden=\"true\">▾</span>\n          </button>\n          <div id=\"parentMenu\" class=\"tree-menu\" role=\"tree\" aria-label=\"主文档存放位置\" hidden></div>\n        </div>\n        <button id=\"refreshBtn\" class=\"btn icon\" type=\"button\" title=\"刷新文档目录\" aria-label=\"刷新文档目录\">↻</button>\n      </div>\n    </div>\n    <p class=\"hint\">输入的名称会作为主文档；识别到的章节按顺序放到这个主文档下面。存放位置决定主文档放在哪里。</p>\n  </section>\n\n  <section class=\"card\">\n    <div class=\"row head\">\n      <span class=\"label\">识别结果</span>\n      <button id=\"rescanBtn\" class=\"btn link\" type=\"button\">重新识别</button>\n    </div>\n    <p id=\"pageTitle\" class=\"page-title\">打开剪藏窗口后识别当前网页…</p>\n    <p id=\"pageMeta\" class=\"meta\"></p>\n    <p id=\"summary\" class=\"summary\"></p>\n    <ol id=\"chapterList\" class=\"chapters\" hidden></ol>\n  </section>\n\n  <section class=\"card actions\">\n    <label class=\"check\">\n      <input id=\"skipExisting\" type=\"checkbox\" checked>\n      <span>主文档下已有同名章节时跳过（避免重复上传）</span>\n    </label>\n    <button id=\"uploadBtn\" class=\"btn primary\" type=\"button\" disabled>上传到 WonderPen</button>\n    <p id=\"planHint\" class=\"msg\"></p>\n    <p id=\"statusMsg\" class=\"msg\" role=\"status\"></p>\n    <ul id=\"uploadResult\" class=\"results\" hidden></ul>\n  </section>\n  </div>\n</div>\n";
 
   const DEFAULT_SHORTCUT = Object.freeze({ code: "KeyJ", ctrl: false, alt: true, shift: true });
@@ -408,6 +422,7 @@ if (typeof module !== "undefined" && module.exports) {
     libKey: "", libTitle: "", tree: [], parentId: "", savedTarget: null,
     parentExpanded: new Set(), parentMenuOpen: false,
     skipExisting: true, extraction: null, plan: null,
+    excludedChapters: new Set(),
     scanning: false, scanError: "", uploading: false,
     shortcut: Object.assign({}, DEFAULT_SHORTCUT), showLauncher: true, launcherPos: null, panelOpen: false,
   };
@@ -981,6 +996,7 @@ if (typeof module !== "undefined" && module.exports) {
   function scan() {
     clearStatus();
     state.extraction = null; state.plan = null; state.scanError = ""; state.scanning = true;
+    state.excludedChapters.clear();
     updatePreview();
     try {
       const page = extractArticle();
@@ -1000,7 +1016,8 @@ if (typeof module !== "undefined" && module.exports) {
   function buildPlan() {
     const page = state.extraction;
     if (!page) return null;
-    const split = WonderPenCore.splitArticle(page.title, page.blocks, state.chapterRulesText || "");
+    const raw = WonderPenCore.splitArticle(page.title, page.blocks, state.chapterRulesText || "");
+    const split = WonderPenCore.splitArticle(page.title, page.blocks, state.chapterRulesText || "", state.excludedChapters);
     const mainTitle = mainTitleValue();
     const mainDoc = findMainDoc(mainTitle, state.parentId);
     const kids = mainDoc ? (mainDoc.children || []) : [];
@@ -1014,7 +1031,10 @@ if (typeof module !== "undefined" && module.exports) {
       if (state.skipExisting && names.has(ch.title)) skipped.push(ch);
       else toUpload.push(ch);
     }
-    return Object.assign({}, split, { mainTitle, mainDoc, toUpload, skipped });
+    return Object.assign({}, split, {
+      rawChapters: raw.chapters, excludedChapters: new Set(state.excludedChapters),
+      mainTitle, mainDoc, toUpload, skipped,
+    });
   }
 
   function clearStatus() {
@@ -1063,28 +1083,51 @@ if (typeof module !== "undefined" && module.exports) {
       if (!plan || !plan.chapters.length) {
         els.summary.textContent = "未在正文中找到可上传的内容。";
       } else if (plan.hasChapters) {
-        els.summary.textContent = "识别到 " + plan.chapters.length + " 个章节（按章节标题分章）";
+        const excludedCount = plan.excludedChapters.size;
+        els.summary.textContent = excludedCount
+          ? "识别到 " + plan.chapters.length + " 个章节（已排除 " + excludedCount + " 个误识别标题）"
+          : "识别到 " + plan.chapters.length + " 个章节（按章节标题分章）";
       } else {
         els.summary.textContent = "没有章节标题，将整篇作为一篇文档上传";
       }
-      if (plan && plan.chapters.length) {
-        const skipped = new Set(plan.skipped);
-        plan.chapters.slice(0, 80).forEach((ch) => {
+      if (plan && plan.chapters.length && plan.rawChapters) {
+        const skipped = new Set(plan.skipped.map((ch) => ch.index));
+        const excluded = plan.excludedChapters;
+        plan.rawChapters.slice(0, 80).forEach((ch, i) => {
           const li = document.createElement("li");
-          const skip = skipped.has(ch);
+          const isExcluded = plan.hasChapters && excluded.has(i);
+          const skip = !isExcluded && skipped.has(i);
           if (skip) li.className = "skip";
+          else if (isExcluded) li.className = "excluded";
+          let prevTitle = "";
+          for (let j = i - 1; j >= 0; j--) {
+            if (!excluded.has(j)) { prevTitle = plan.rawChapters[j].title; break; }
+          }
           const meta = document.createElement("span");
           meta.className = "ch-meta";
-          meta.textContent = (skip ? "跳过 · " : "") + ch.chars + " 字";
+          meta.textContent = (skip ? "跳过 · " : isExcluded ? "已并入上一章 · " : "") + ch.chars + " 字";
           const title = document.createElement("span");
           title.className = "ch-title";
           title.textContent = ch.title;
-          li.append(title, meta);
+          li.appendChild(title);
+          if (plan.hasChapters && i > 0) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "ch-exclude";
+            btn.dataset.index = String(i);
+            btn.textContent = isExcluded ? "恢复" : "排除";
+            btn.title = isExcluded
+              ? "恢复「" + ch.title + "」为独立章节"
+              : "章节名识别错误，将「" + ch.title + "」并入上一章「" + prevTitle + "」";
+            btn.setAttribute("aria-label", btn.title);
+            li.appendChild(btn);
+          }
+          li.appendChild(meta);
           els.chapterList.appendChild(li);
         });
-        if (plan.chapters.length > 80) {
+        if (plan.rawChapters.length > 80) {
           const more = document.createElement("li");
-          more.textContent = "…另有 " + (plan.chapters.length - 80) + " 章未展开";
+          more.textContent = "…另有 " + (plan.rawChapters.length - 80) + " 章未展开";
           els.chapterList.appendChild(more);
         }
         els.chapterList.hidden = false;
@@ -1121,6 +1164,19 @@ if (typeof module !== "undefined" && module.exports) {
           (sk ? "，跳过同名 " + sk + " 篇。" : "。");
       }
     }
+  }
+
+  function onChapterListClick(e) {
+    const btn = e.target.closest && e.target.closest(".ch-exclude");
+    if (!btn) return;
+    const index = Number(btn.dataset.index);
+    if (!Number.isInteger(index) || index <= 0) return;
+    if (state.excludedChapters.has(index)) state.excludedChapters.delete(index);
+    else state.excludedChapters.add(index);
+    clearStatus();
+    updatePreview();
+    const next = els.chapterList.querySelector(".ch-exclude[data-index=\"" + index + "\"]");
+    if (next) next.focus();
   }
 
   /* ---------- 存放位置树形选择 ---------- */
@@ -1456,6 +1512,7 @@ if (typeof module !== "undefined" && module.exports) {
       setRulesMsg("保存规则失败：" + (err && err.message ? err.message : String(err)), "err");
       return false;
     }
+    state.excludedChapters.clear();
     els.chapterRulesInput.value = stored || defaultRulesText();
     els.rulesState.textContent = stored ? "已保存自定义规则（" + parsed.rules.length + " 条）" : "当前使用内置默认规则";
     setRulesMsg(stored ? "已保存 " + parsed.rules.length + " 条规则，并应用到当前预览。" : "已恢复内置默认规则，并应用到当前预览。", "ok");
@@ -1572,6 +1629,7 @@ if (typeof module !== "undefined" && module.exports) {
       updatePreview();
     });
     els.rescanBtn.addEventListener("click", () => { scan(); });
+    els.chapterList.addEventListener("click", onChapterListClick);
     els.uploadBtn.addEventListener("click", () => { upload(); });
   }
 
