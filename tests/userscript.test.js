@@ -9,6 +9,7 @@ const SCRIPT = fs.readFileSync(path.resolve(__dirname, "../wonderpen-web-clipper
 
 test("用户脚本：公开仓库安装、更新与反馈元数据", () => {
   const raw = "https://raw.githubusercontent.com/jiebukai/wonderpen-web-clipper/main/wonderpen-web-clipper.user.js";
+  assert.match(SCRIPT, /\/\/ @version\s+1\.1\.0\r?\n/);
   assert.match(SCRIPT, /\/\/ @namespace\s+wonderpen-web-clipper\r?\n/);
   assert.ok(SCRIPT.includes("// @downloadURL  " + raw));
   assert.ok(SCRIPT.includes("// @updateURL    " + raw));
@@ -184,6 +185,8 @@ test("用户脚本：快捷键唤起、自定义分章、树形存放位置、�
   assert.ok(host.style.getPropertyValue("z-index"));
   assert.equal(q("panel").hidden, true);
   assert.equal(q("launcher").getAttribute("aria-expanded"), "false");
+  assert.equal(q("launcher").hidden, false);
+  assert.equal(q("showLauncher").checked, true);
   assert.equal(q("shortcutKeys").textContent, "Alt+Shift+J");
   assert.equal(q("mainTitleInput").getAttribute("placeholder"), "输入主文档名，例如：斗破苍穹");
   assert.equal(q("chapterRulesInput").value, "卷首语\n第一回\n尾声");
@@ -335,6 +338,51 @@ test("用户脚本：快捷键唤起、自定义分章、树形存放位置、�
   await waitFor(() => /已连接/.test(q("connText").textContent), "菜单打开后连接");
   assert.equal(errors.length, 0, "脚本不应产生运行时错误：" + errors.map(String).join("\n"));
 
+  window.close();
+});
+
+test("用户脚本：悬浮按钮开关可隐藏、恢复并记住位置，隐藏时仍可用快捷键打开", async () => {
+  const app = bootUserscript({
+    __exists: true,
+    value: {
+      token: "test-token", port: 8022, target: null, skipExisting: true,
+      shortcut: { code: "KeyJ", ctrl: false, alt: true, shift: true },
+      showLauncher: false, launcherPos: { left: 120, top: 72 },
+    },
+  });
+  const { window, q, store, keydown, waitFor, errors } = app;
+
+  assert.equal(q("showLauncher").checked, false);
+  assert.equal(q("launcher").hidden, true, "关闭开关后不显示悬浮按钮");
+  assert.equal(q("launcher").style.left, "120px");
+  assert.equal(q("launcher").style.top, "72px");
+
+  // 隐藏悬浮按钮时，快捷键仍能打开主界面。
+  keydown(window, "KeyJ", "j", { alt: true, shift: true });
+  assert.equal(q("panel").hidden, false);
+  assert.equal(q("launcher").hidden, true);
+  await waitFor(() => /已连接/.test(q("connText").textContent), "连接成功");
+
+  q("tabSettings").click();
+  assert.equal(q("panelSettings").hidden, false);
+  q("showLauncher").checked = true;
+  q("showLauncher").dispatchEvent(new window.Event("change", { bubbles: true, composed: true }));
+  assert.equal(q("launcher").hidden, false, "开启开关后应立即显示悬浮按钮");
+  assert.equal(store.value.showLauncher, true);
+  assert.deepEqual(store.value.launcherPos, { left: 120, top: 72 });
+
+  keydown(window, "Escape", "Escape");
+  assert.equal(q("panel").hidden, true);
+  q("launcher").click();
+  assert.equal(q("panel").hidden, false, "点击悬浮按钮应打开主界面");
+  await waitFor(() => /已连接/.test(q("connText").textContent), "点击悬浮按钮打开后连接");
+
+  q("showLauncher").checked = false;
+  q("showLauncher").dispatchEvent(new window.Event("change", { bubbles: true, composed: true }));
+  assert.equal(q("launcher").hidden, true, "关闭开关后应立即隐藏悬浮按钮");
+  assert.equal(store.value.showLauncher, false);
+  assert.deepEqual(store.value.launcherPos, { left: 120, top: 72 });
+  assert.equal(errors.length, 0, "脚本不应产生运行时错误：" + errors.map(String).join("\n"));
   window.close();
 });
 

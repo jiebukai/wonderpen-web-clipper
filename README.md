@@ -6,13 +6,13 @@
 
 | 脚本 | 版本 | 适用页面 |
 | --- | --- | --- |
-| [wonderpen-web-clipper.user.js](https://raw.githubusercontent.com/jiebukai/wonderpen-web-clipper/main/wonderpen-web-clipper.user.js) | 1.0.1 | 普通 `http://` / `https://` 网页 |
+| [wonderpen-web-clipper.user.js](https://raw.githubusercontent.com/jiebukai/wonderpen-web-clipper/main/wonderpen-web-clipper.user.js) | 1.1.0 | 普通 `http://` / `https://` 网页 |
 
 **安装链接：** <https://raw.githubusercontent.com/jiebukai/wonderpen-web-clipper/main/wonderpen-web-clipper.user.js>
 
 1. 在 Chrome 或 Edge 安装并启用 [Tampermonkey](https://www.tampermonkey.net/)。
 2. 点击上面的安装链接，在打开的安装页点「安装」。
-3. 打开任意普通网页，右下角会出现紫色「笔」按钮；按默认快捷键 `Alt+Shift+J` 也可打开面板。
+3. 打开任意普通网页，右下角会出现可拖动的紫色「笔」悬浮按钮（可在「设置 → 悬浮按钮」关闭）；点击它或按默认快捷键 `Alt+Shift+J` 即可打开面板。
 
 也可以下载仓库根目录的 [wonderpen-web-clipper.user.js](wonderpen-web-clipper.user.js) 后拖入浏览器安装。脚本头部已写入 `@downloadURL` / `@updateURL`，后续更新会从本仓库读取。首次打开面板或按快捷键前，脚本不会读取当前页正文。
 
@@ -31,6 +31,7 @@
 - **跳过同名**：默认开启。主文档下已有同名章节时跳过，只补新章节；关闭后重复章节也会再次追加。
 - **识别规则**：识别到几章、章节名与字数一目了然；长文预览最多列前 80 章，不影响完整上传。
 - **设置 → 唤起快捷键**：默认 `Alt+Shift+J`。点「修改快捷键」后直接按新组合键录制，按 Esc 取消，保存到脚本存储；至少带 Ctrl 或 Alt，不建议 Ctrl+Alt。关闭面板、刷新网页或更换网站后仍沿用。也可从 Tampermonkey 扩展菜单里的脚本命令打开面板。
+- **设置 → 悬浮按钮**：默认开启，网页右下角显示紫色「笔」按钮，点击打开主界面。按住按钮可拖到屏幕内任意位置，拖动后不会误触打开，位置会自动记住并在刷新或更换网页后恢复。关闭开关后按钮立即隐藏；隐藏期间仍可用快捷键或 Tampermonkey 菜单打开主界面。
 - **设置 → 章节标题识别规则**：多行文本框，每行一条规则，支持编号占位、显式 `*` / `{编号}` / `{n}` 与纯文字规则；保存后立即按新规则重新识别当前页面。内置规则覆盖「第1章 / 第一章 / 一章 / 1、 / （1）/ 卷首语 / 尾声」等常见写法。规则有误时提示且不覆盖旧规则。
 - **关闭**：按 Esc 或点右上角 ×。
 

@@ -161,6 +161,20 @@ test("真实 Chrome：Tampermonkey 用户脚本快捷键唤起、预览、树形
     assert.equal(await q("panel").isVisible(), false);
     assert.equal(await q("launcher").isVisible(), true);
     assert.equal(await q("shortcutKeys").innerText(), "Alt+Shift+J");
+    assert.equal(await q("showLauncher").isChecked(), true);
+
+    // 悬浮按钮可拖动到新位置，拖动结束不应误触打开主界面。
+    const initialLauncherBox = await q("launcher").boundingBox();
+    assert.ok(initialLauncherBox, "应取得悬浮按钮位置");
+    const dragTarget = { x: initialLauncherBox.x - 140, y: initialLauncherBox.y - 100 };
+    await page.mouse.move(initialLauncherBox.x + initialLauncherBox.width / 2, initialLauncherBox.y + initialLauncherBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(dragTarget.x + initialLauncherBox.width / 2, dragTarget.y + initialLauncherBox.height / 2, { steps: 6 });
+    await page.mouse.up();
+    const movedLauncherBox = await q("launcher").boundingBox();
+    assert.ok(Math.abs(movedLauncherBox.x - dragTarget.x) <= 1, "悬浮按钮应跟随鼠标水平移动");
+    assert.ok(Math.abs(movedLauncherBox.y - dragTarget.y) <= 1, "悬浮按钮应跟随鼠标垂直移动");
+    assert.equal(await q("panel").isVisible(), false, "拖动悬浮按钮不应打开主界面");
 
     // 真实键盘事件唤起；脚本在 Shadow DOM 中渲染预览并通过 fetch 调本地 MCP。
     await page.keyboard.press("Alt+Shift+J");
@@ -236,6 +250,9 @@ test("真实 Chrome：Tampermonkey 用户脚本快捷键唤起、预览、树形
     await page.addScriptTag({ content: script });
     await page.locator("#wonderpen-web-clipper-userscript-host").waitFor({ state: "attached" });
     assert.equal(await q("shortcutKeys").innerText(), "Ctrl+Shift+U");
+    const restoredLauncherBox = await q("launcher").boundingBox();
+    assert.ok(Math.abs(restoredLauncherBox.x - movedLauncherBox.x) <= 1, "刷新后应记住悬浮按钮水平位置");
+    assert.ok(Math.abs(restoredLauncherBox.y - movedLauncherBox.y) <= 1, "刷新后应记住悬浮按钮垂直位置");
     await page.keyboard.press("Alt+Shift+J");
     assert.equal(await q("panel").isVisible(), false, "旧默认快捷键已失效");
     await page.keyboard.press("Control+Shift+U");
@@ -246,6 +263,32 @@ test("真实 Chrome：Tampermonkey 用户脚本快捷键唤起、预览、树形
     // Tampermonkey 菜单命令也能打开。
     await page.evaluate(() => window.__gmMenu.callback());
     await q("panel").waitFor({ state: "visible" });
+
+    // 设置里可关闭悬浮按钮；刷新后保持隐藏，快捷键仍可打开；重新开启后按钮立即出现并可点击。
+    await q("tabSettings").click();
+    await q("showLauncher").uncheck();
+    assert.equal(await q("launcher").isVisible(), false, "关闭开关后应隐藏悬浮按钮");
+    await q("closeBtn").click();
+    assert.equal(await q("panel").isVisible(), false);
+    await page.reload({ waitUntil: "load" });
+    await page.addScriptTag({ content: script });
+    await page.locator("#wonderpen-web-clipper-userscript-host").waitFor({ state: "attached" });
+    assert.equal(await q("showLauncher").isChecked(), false);
+    assert.equal(await q("launcher").isVisible(), false, "刷新后应保持隐藏");
+    await page.keyboard.press("Control+Shift+U");
+    await q("panel").waitFor({ state: "visible" });
+    assert.equal(await q("launcher").isVisible(), false, "隐藏悬浮按钮时快捷键仍可打开主界面");
+    await q("tabSettings").click();
+    await q("showLauncher").check();
+    assert.equal(await q("launcher").isVisible(), true, "重新开启后应显示悬浮按钮");
+    await page.keyboard.press("Escape");
+    assert.equal(await q("panel").isVisible(), false);
+    await q("launcher").click();
+    await q("panel").waitFor({ state: "visible" });
+    const finalLauncherBox = await q("launcher").boundingBox();
+    assert.ok(Math.abs(finalLauncherBox.x - movedLauncherBox.x) <= 1);
+    assert.ok(Math.abs(finalLauncherBox.y - movedLauncherBox.y) <= 1);
+
     assert.equal(pageErrors.length, 0, "页面运行时错误：" + pageErrors.join("\n"));
     await context.close();
   } finally {
