@@ -9,7 +9,7 @@ const SCRIPT = fs.readFileSync(path.resolve(__dirname, "../wonderpen-web-clipper
 
 test("用户脚本：公开仓库安装、更新与反馈元数据", () => {
   const raw = "https://raw.githubusercontent.com/jiebukai/wonderpen-web-clipper/main/wonderpen-web-clipper.user.js";
-  assert.match(SCRIPT, /\/\/ @namespace\s+https:\/\/github\.com\/jiebukai\/wonderpen-web-clipper\r?\n/);
+  assert.match(SCRIPT, /\/\/ @namespace\s+wonderpen-web-clipper\r?\n/);
   assert.ok(SCRIPT.includes("// @downloadURL  " + raw));
   assert.ok(SCRIPT.includes("// @updateURL    " + raw));
   assert.ok(SCRIPT.includes("// @supportURL   https://github.com/jiebukai/wonderpen-web-clipper/issues"));

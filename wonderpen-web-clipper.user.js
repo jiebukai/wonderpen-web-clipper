@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         妙笔网页剪藏 · WonderPen
-// @namespace    https://github.com/jiebukai/wonderpen-web-clipper
+// @namespace    wonderpen-web-clipper
 // @version      1.0.1
 // @description  识别当前网页正文，按章节标题分章写入 WonderPen；支持自定义快捷键与章节识别规则。
 // @author       jiebukai
