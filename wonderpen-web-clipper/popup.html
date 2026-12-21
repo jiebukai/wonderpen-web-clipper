@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>妙笔网页剪藏</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">笔</span>
+      <div>
+        <h1>妙笔网页剪藏</h1>
+        <p class="sub">网页正文 → WonderPen 分章</p>
+      </div>
+    </div>
+    <div class="conn"><span id="connDot" class="dot"></span><span id="connText">未连接</span></div>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="剪藏设置">
+    <button id="tabClip" class="tab" type="button" role="tab" aria-selected="true" aria-controls="panelClip">剪藏</button>
+    <button id="tabSettings" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panelSettings" tabindex="-1">设置</button>
+  </nav>
+
+  <div id="panelSettings" role="tabpanel" aria-labelledby="tabSettings" hidden>
+  <details id="settings" class="card settings">
+    <summary>连接设置 <span class="hint">WonderPen 需已运行并开启 API</span></summary>
+    <div class="field">
+      <label for="tokenInput">API 令牌</label>
+      <input id="tokenInput" type="password" placeholder="从 WonderPen 设置里的 API 页面复制" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="field port">
+      <label for="portInput">本地端口</label>
+      <input id="portInput" type="number" min="1" max="65535" step="1" value="8022">
+    </div>
+    <button id="saveBtn" class="btn ghost" type="button">保存并连接</button>
+    <p id="settingsMsg" class="msg"></p>
+  </details>
+
+  <section class="card" aria-labelledby="shortcutTitle">
+    <div class="row head">
+      <span id="shortcutTitle" class="label">唤起快捷键</span>
+      <span id="shortcutState" class="hint">读取中…</span>
+    </div>
+    <div class="shortcut-row">
+      <kbd id="shortcutKeys">正在读取…</kbd>
+      <button id="shortcutBtn" class="btn ghost" type="button">修改快捷键</button>
+    </div>
+    <p class="hint">按快捷键即可唤起剪藏窗口。快捷键由浏览器管理，点右侧按钮打开浏览器自带的扩展快捷键页面即可自定义；修改后返回这里会自动刷新。</p>
+    <p id="shortcutMsg" class="msg" role="status"></p>
+  </section>
+
+  <section class="card" aria-labelledby="rulesTitle">
+    <div class="row head">
+      <label id="rulesTitle" for="chapterRulesInput" class="label">章节标题识别规则</label>
+      <button id="resetRulesBtn" class="btn link" type="button">恢复内置默认</button>
+    </div>
+    <textarea id="chapterRulesInput" rows="8" maxlength="4000" spellcheck="false" placeholder="每行一条，例如：第1章、1、、（1）"></textarea>
+    <div class="row rules-actions">
+      <button id="saveRulesBtn" class="btn ghost" type="button">保存并应用</button>
+      <span id="rulesState" class="hint"></span>
+    </div>
+    <p class="hint">每行一条，也可用逗号、分号分隔。模板里的数字（如「第1章」「第一章」「一章」「1、」「（1）」）代表任意编号，也可写 * 或 {编号}；其余文字按原样匹配。留空保存则恢复内置规则。</p>
+    <p id="rulesMsg" class="msg" role="status"></p>
+  </section>
+  </div>
+
+  <div id="panelClip" role="tabpanel" aria-labelledby="tabClip">
+  <section class="card">
+    <div class="row head">
+      <span class="label">上传到</span>
+      <span id="libText" class="hint"></span>
+    </div>
+    <div class="field">
+      <label for="mainTitleInput">主文档名称</label>
+      <input id="mainTitleInput" type="text" maxlength="1000" placeholder="输入主文档名，例如：浮世芳华录" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="field">
+      <span class="field-label" id="parentLabel">存放位置</span>
+      <div class="row">
+        <div class="tree-picker" id="parentPicker">
+          <button id="parentTrigger" class="tree-trigger" type="button" aria-haspopup="tree" aria-expanded="false" aria-controls="parentMenu" aria-labelledby="parentLabel parentTriggerText">
+            <span id="parentTriggerText" class="tree-trigger-text">根目录（不放进其他文档）</span>
+            <span class="tree-caret" aria-hidden="true">▾</span>
+          </button>
+          <div id="parentMenu" class="tree-menu" role="tree" aria-label="主文档存放位置" hidden></div>
+        </div>
+        <button id="refreshBtn" class="btn icon" type="button" title="刷新文档目录" aria-label="刷新文档目录">↻</button>
+      </div>
+    </div>
+    <p class="hint">输入的名称会作为主文档；识别到的章节按顺序放到这个主文档下面。存放位置决定主文档放在哪里。</p>
+  </section>
+
+  <section class="card">
+    <div class="row head">
+      <span class="label">识别结果</span>
+      <button id="rescanBtn" class="btn link" type="button">重新识别</button>
+    </div>
+    <p id="pageTitle" class="page-title">正在读取当前网页…</p>
+    <p id="pageMeta" class="meta"></p>
+    <p id="summary" class="summary"></p>
+    <ol id="chapterList" class="chapters" hidden></ol>
+  </section>
+
+  <section class="card actions">
+    <label class="check">
+      <input id="skipExisting" type="checkbox" checked>
+      <span>主文档下已有同名章节时跳过（避免重复上传）</span>
+    </label>
+    <button id="uploadBtn" class="btn primary" type="button" disabled>上传到 WonderPen</button>
+    <p id="planHint" class="msg"></p>
+    <p id="statusMsg" class="msg" role="status"></p>
+    <ul id="uploadResult" class="results" hidden></ul>
+  </section>
+  </div>
+
+  <script src="core.js"></script>
+  <script src="extract.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

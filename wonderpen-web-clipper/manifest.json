@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "妙笔网页剪藏 · WonderPen",
+  "version": "1.2.0",
+  "description": "识别当前网页正文，按章节标题分章写入 WonderPen，支持自定义快捷键与章节识别规则。",
+  "permissions": ["scripting", "activeTab", "storage"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+J",
+        "windows": "Alt+Shift+J"
+      },
+      "description": "打开妙笔网页剪藏"
+    }
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "上传当前网页到 WonderPen"
+  }
+}
