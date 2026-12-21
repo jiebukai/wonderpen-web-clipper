@@ -6,7 +6,7 @@
 
 | 脚本 | 版本 | 适用页面 |
 | --- | --- | --- |
-| [wonderpen-web-clipper.user.js](https://raw.githubusercontent.com/jiebukai/wonderpen-web-clipper/main/wonderpen-web-clipper.user.js) | 1.2.0 | 普通 `http://` / `https://` 网页 |
+| [wonderpen-web-clipper.user.js](https://raw.githubusercontent.com/jiebukai/wonderpen-web-clipper/main/wonderpen-web-clipper.user.js) | 1.2.1 | 普通 `http://` / `https://` 网页 |
 
 **安装链接：** <https://raw.githubusercontent.com/jiebukai/wonderpen-web-clipper/main/wonderpen-web-clipper.user.js>
 
