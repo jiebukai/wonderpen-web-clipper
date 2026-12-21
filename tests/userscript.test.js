@@ -9,7 +9,7 @@ const SCRIPT = fs.readFileSync(path.resolve(__dirname, "../wonderpen-web-clipper
 
 test("用户脚本：公开仓库安装、更新与反馈元数据", () => {
   const raw = "https://raw.githubusercontent.com/jiebukai/wonderpen-web-clipper/main/wonderpen-web-clipper.user.js";
-  assert.match(SCRIPT, /\/\/ @version\s+1\.2\.2\r?\n/);
+  assert.match(SCRIPT, /\/\/ @version\s+1\.2\.3\r?\n/);
   assert.match(SCRIPT, /\/\/ @namespace\s+wonderpen-web-clipper\r?\n/);
   assert.ok(SCRIPT.includes("// @downloadURL  " + raw));
   assert.ok(SCRIPT.includes("// @updateURL    " + raw));
@@ -590,6 +590,58 @@ test("用户脚本：排除误识别的章节标题后并入上一章，可恢�
   // 重新识别网页后，按新内容重新分章，不沿用旧的排除编号。
   q("rescanBtn").click();
   assert.match(q("summary").textContent, /识别到 3 个章节（按章节标题分章）/);
+  assert.equal(errors.length, 0, "脚本不应产生运行时错误：" + errors.map(String).join("\n"));
+  window.close();
+});
+
+test("用户脚本：记住上一次使用的主文档名称，设置中关闭后清除且不再自动填入", async () => {
+  const seed = {
+    __exists: true,
+    value: {
+      token: "test-token", port: 8022, target: null, skipExisting: true,
+      allowedUrls: "https://example.test/", chapterRules: "",
+      rememberMainTitle: true, lastMainTitle: "上次的书",
+    },
+  };
+  const app = bootUserscript(seed);
+  let { window, q, keydown, waitFor, errors } = app;
+  keydown(window, "KeyJ", "j", { alt: true, shift: true });
+  await waitFor(() => /已连接/.test(q("connText").textContent), "连接成功");
+  assert.equal(q("rememberMainTitle").checked, true);
+  assert.equal(q("mainTitleInput").value, "上次的书", "重新打开后应自动填入上一次的主文档名称");
+
+  q("mainTitleInput").value = "记忆测试书";
+  q("mainTitleInput").dispatchEvent(new window.Event("input", { bubbles: true, composed: true }));
+  q("uploadBtn").click();
+  await waitFor(() => /上传完成/.test(q("statusMsg").textContent), "上传完成");
+  assert.equal(app.store.value.lastMainTitle, "记忆测试书", "上传成功后应记住本次主文档名称");
+
+  q("tabSettings").click();
+  q("rememberMainTitle").checked = false;
+  q("rememberMainTitle").dispatchEvent(new window.Event("change", { bubbles: true, composed: true }));
+  assert.equal(app.store.value.rememberMainTitle, false);
+  assert.equal(app.store.value.lastMainTitle, "", "关闭记忆后应清除已保存的名称");
+  assert.equal(errors.length, 0, "脚本不应产生运行时错误：" + errors.map(String).join("\n"));
+  window.close();
+
+  const saved = { __exists: true, value: clone(app.store.value) };
+  const app2 = bootUserscript(saved);
+  ({ window, q, keydown, waitFor, errors } = app2);
+  keydown(window, "KeyJ", "j", { alt: true, shift: true });
+  await waitFor(() => /已连接/.test(q("connText").textContent), "再次连接成功");
+  assert.equal(q("rememberMainTitle").checked, false, "关闭状态应在重新打开后保留");
+  assert.equal(q("mainTitleInput").value, "", "关闭记忆后重新打开不应自动填入");
+
+  q("tabSettings").click();
+  q("rememberMainTitle").checked = true;
+  q("rememberMainTitle").dispatchEvent(new window.Event("change", { bubbles: true, composed: true }));
+  q("tabClip").click();
+  q("mainTitleInput").value = "第二次记住";
+  q("mainTitleInput").dispatchEvent(new window.Event("input", { bubbles: true, composed: true }));
+  q("uploadBtn").click();
+  await waitFor(() => /上传完成/.test(q("statusMsg").textContent), "第二次上传完成");
+  assert.equal(app2.store.value.rememberMainTitle, true);
+  assert.equal(app2.store.value.lastMainTitle, "第二次记住", "重新开启后应继续记住新的主文档名称");
   assert.equal(errors.length, 0, "脚本不应产生运行时错误：" + errors.map(String).join("\n"));
   window.close();
 });

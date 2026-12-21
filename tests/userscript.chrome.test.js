@@ -262,6 +262,8 @@ test("真实 Chrome：Tampermonkey 用户脚本快捷键唤起、预览、树形
     await page.addScriptTag({ content: script });
     await page.locator("#wonderpen-web-clipper-userscript-host").waitFor({ state: "attached" });
     assert.equal(await q("shortcutKeys").innerText(), "Ctrl+Shift+U");
+    assert.equal(await q("rememberMainTitle").isChecked(), true);
+    assert.equal(await q("mainTitleInput").inputValue(), "我的新书", "刷新后应自动填入上一次上传的主文档名称");
     const restoredLauncherBox = await q("launcher").boundingBox();
     assert.ok(Math.abs(restoredLauncherBox.x - movedLauncherBox.x) <= 1, "刷新后应记住悬浮按钮水平位置");
     assert.ok(Math.abs(restoredLauncherBox.y - movedLauncherBox.y) <= 1, "刷新后应记住悬浮按钮垂直位置");
@@ -300,6 +302,15 @@ test("真实 Chrome：Tampermonkey 用户脚本快捷键唤起、预览、树形
     const finalLauncherBox = await q("launcher").boundingBox();
     assert.ok(Math.abs(finalLauncherBox.x - movedLauncherBox.x) <= 1);
     assert.ok(Math.abs(finalLauncherBox.y - movedLauncherBox.y) <= 1);
+
+    // 关闭主文档名称记忆后，刷新不再自动填入；设置状态本身仍保留为关闭。
+    await q("tabSettings").click();
+    await q("rememberMainTitle").uncheck();
+    await page.reload({ waitUntil: "load" });
+    await page.addScriptTag({ content: script });
+    await page.locator("#wonderpen-web-clipper-userscript-host").waitFor({ state: "attached" });
+    assert.equal(await q("rememberMainTitle").isChecked(), false);
+    assert.equal(await q("mainTitleInput").inputValue(), "", "关闭记忆后刷新不应自动填入主文档名称");
 
     assert.equal(pageErrors.length, 0, "页面运行时错误：" + pageErrors.join("\n"));
     await context.close();
