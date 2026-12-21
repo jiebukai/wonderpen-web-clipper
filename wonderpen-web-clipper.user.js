@@ -1,8 +1,9 @@
 // ==UserScript==
 // @name         妙笔网页剪藏 · WonderPen
-// @namespace    wonderpen-web-clipper
-// @version      1.0.0
+// @namespace    https://github.com/jiebukai/wonderpen-web-clipper
+// @version      1.0.1
 // @description  识别当前网页正文，按章节标题分章写入 WonderPen；支持自定义快捷键与章节识别规则。
+// @author       jiebukai
 // @match        http://*/*
 // @match        https://*/*
 // @run-at       document-idle
@@ -12,21 +13,382 @@
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand
 // @connect      127.0.0.1
+// @supportURL   https://github.com/jiebukai/wonderpen-web-clipper/issues
+// @downloadURL  https://raw.githubusercontent.com/jiebukai/wonderpen-web-clipper/main/wonderpen-web-clipper.user.js
+// @updateURL    https://raw.githubusercontent.com/jiebukai/wonderpen-web-clipper/main/wonderpen-web-clipper.user.js
+// @homepageURL  https://github.com/jiebukai/wonderpen-web-clipper
 // ==/UserScript==
 
 (function () {
   "use strict";
 
-/*__CORE__*/
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === "object" && module.exports) module.exports = api;
+  root.WonderPenCore = api;
+})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+  "use strict";
+
+  const NUM_CHARS = "0-9０-９零〇一二三四五六七八九十百千万两壹贰叁肆伍陆柒捌玖拾佰仟";
+  const NUM_RUN_RE = new RegExp("[" + NUM_CHARS + "]+", "g");
+  const NUM_CLASS = "\\s*[" + NUM_CHARS + "]+\\s*";
+  const DEFAULT_CHAPTER_RULES = Object.freeze([
+    "正文第1章",
+    "第1章", "第1节", "第1回", "第1卷", "第1部", "第1篇", "第1集", "第1话",
+    "1章", "1节", "1回", "1、", "（1）", "(1)",
+    "序章", "楔子", "引子", "序幕", "尾声", "后记", "番外", "番外篇",
+  ]);
+
+  function normalize(s) {
+    return String(s == null ? "" : s).replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+  }
+
+  function escapeHtml(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function escapeRegExp(s) {
+    return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  // 模板中的 * / {编号} / {n} 及直接写出的数字都表示章节编号，其余字符按字面匹配。
+  function compileChapterRule(rule) {
+    const t = normalize(rule);
+    if (!t || t.length > 40) return null;
+    let marked = t.replace(/\{编号\}|\{n\}/gi, "*");
+    if (!marked.includes("*")) marked = marked.replace(NUM_RUN_RE, "*");
+    if (!marked.includes("*")) {
+      return new RegExp("^" + escapeRegExp(t) + "(?:[\\s:：、.．·\\-—]+.{0,40})?$");
+    }
+    return new RegExp("^" + marked.split("*").map(escapeRegExp).join(NUM_CLASS) + ".*$");
+  }
+
+  function parseChapterRules(input) {
+    const raw = Array.isArray(input) ? input.join("\n") : String(input == null ? "" : input);
+    const chunks = raw.split(/[\r\n,，;；]+/).map(normalize).filter(Boolean);
+    if (!chunks.length) {
+      return { rules: DEFAULT_CHAPTER_RULES.slice(), errors: [], isDefault: true };
+    }
+    const rules = [];
+    const errors = [];
+    const seen = new Set();
+    for (const rule of chunks) {
+      if (seen.has(rule)) continue;
+      seen.add(rule);
+      if (rule.length > 40) {
+        errors.push(`规则「${rule.slice(0, 16)}…」过长（最多 40 个字符）`);
+        continue;
+      }
+      if (!compileChapterRule(rule)) {
+        errors.push(`无法识别规则「${rule.slice(0, 16)}」`);
+        continue;
+      }
+      rules.push(rule);
+    }
+    if (rules.length > 100) errors.push("规则最多填写 100 条");
+    const isDefault = rules.length === DEFAULT_CHAPTER_RULES.length &&
+      rules.every((rule, i) => rule === DEFAULT_CHAPTER_RULES[i]);
+    return { rules, errors, isDefault };
+  }
+
+  function makeChapterTester(rulesInput) {
+    const parsed = parseChapterRules(rulesInput);
+    const compiled = parsed.rules.map(compileChapterRule).filter(Boolean);
+    return function (text) {
+      const t = normalize(text);
+      if (!t || t.length > 60) return false;
+      if (/[。！？!?；;，,]$/.test(t)) return false;
+      return compiled.some((re) => re.test(t));
+    };
+  }
+
+  // 整行像章节标题才算：短、命中自定义规则之一、不以句读结尾。
+  function isChapterTitle(text, rules) {
+    return makeChapterTester(rules)(text);
+  }
+
+  function blockToHtml(b) {
+    const tag = String(b.tag || "p").toLowerCase();
+    const inner = String(b.html == null ? "" : b.html).trim() || escapeHtml(b.text);
+    if (tag === "li") return "<ul><li>" + inner + "</li></ul>";
+    if (/^h[1-6]$/.test(tag)) return "<" + tag + ">" + inner + "</" + tag + ">";
+    if (tag === "blockquote") return "<blockquote>" + inner + "</blockquote>";
+    if (tag === "pre") return "<pre>" + inner + "</pre>";
+    return "<p>" + inner + "</p>";
+  }
+
+  function blocksToHtml(blocks) {
+    return (blocks || []).map(blockToHtml).join("\n");
+  }
+
+  function countChars(blocks) {
+    return (blocks || []).reduce((n, b) => n + normalize(b.text).replace(/\s+/g, "").length, 0);
+  }
+
+  function makeDoc(title, blocks) {
+    return {
+      title: normalize(title).slice(0, 1000) || "未命名章节",
+      html: blocksToHtml(blocks),
+      chars: countChars(blocks),
+      blocks: blocks.length,
+    };
+  }
+
+  function splitArticle(pageTitle, blocks, rules) {
+    const title = normalize(pageTitle).slice(0, 1000) || "未命名文章";
+    const isChapterTitle = makeChapterTester(rules);
+    const clean = (Array.isArray(blocks) ? blocks : [])
+      .map((b) => ({
+        tag: String((b && b.tag) || "p").toLowerCase(),
+        text: normalize(b && b.text),
+        html: b && b.html != null ? String(b.html) : "",
+      }))
+      .filter((b) => b.text);
+
+    // 去掉与网页标题相同的前导大标题，避免正文里重复一次标题（章节标题不丢）。
+    let start = 0;
+    const first = clean[0];
+    if (
+      first &&
+      first.tag === "h1" &&
+      !isChapterTitle(first.text) &&
+      (first.text === title || (first.text.length >= 2 && title.includes(first.text)))
+    ) {
+      start = 1;
+    }
+
+    const marks = [];
+    for (let i = start; i < clean.length; i++) {
+      if (isChapterTitle(clean[i].text)) marks.push(i);
+    }
+
+    if (!marks.length) {
+      const body = clean.slice(start);
+      if (!body.length) return { title, hasChapters: false, chapters: [] };
+      return { title, hasChapters: false, chapters: [makeDoc(title, body)] };
+    }
+
+    const chapters = [];
+    const preface = clean.slice(start, marks[0]);
+    if (preface.length) chapters.push(makeDoc("前言", preface));
+    marks.forEach((idx, k) => {
+      const end = k + 1 < marks.length ? marks[k + 1] : clean.length;
+      chapters.push(makeDoc(clean[idx].text, clean.slice(idx + 1, end)));
+    });
+    return { title, hasChapters: true, chapters };
+  }
+
+  return {
+    DEFAULT_CHAPTER_RULES, normalize, escapeHtml, parseChapterRules,
+    isChapterTitle, blocksToHtml, splitArticle,
+  };
+});
+
   const WonderPenCore = globalThis.WonderPenCore;
 
-/*__EXTRACT__*/
+// 注意：extractArticle 会被 chrome.scripting.executeScript 序列化后注入页面，
+// 所以它必须完全自包含（所有函数都写在函数体内部）。
+function extractArticle() {
+  const BLOCK_SEL = "h1,h2,h3,h4,h5,h6,p,blockquote,li,pre,figcaption,section";
+  const CANDIDATE_SEL = [
+    "article", "main", '[role="main"]', '[itemprop="articleBody"]',
+    '[id*="content"]', '[id*="article"]', '[id*="post"]',
+    '[class*="post-content"]', '[class*="article-content"]', '[class*="article_content"]',
+    '[class*="entry-content"]', '[class*="post-body"]', '[class*="postBody"]',
+    '[class*="article-body"]', '[class*="articleBody"]', '[class*="markdown-body"]',
+    '[class*="markdown_views"]', '[class*="rich_media_content"]', '[class*="RichText"]',
+    "#js_content", ".post", ".entry", ".content",
+  ].join(",");
+  const DROP_SEL = [
+    "script", "style", "noscript", "template", "iframe", "frame", "frameset",
+    "object", "embed", "svg", "canvas", "form", "button", "input", "select",
+    "textarea", "option", "nav", "header", "footer", "aside", "dialog",
+    "img", "picture", "video", "audio", "source", "link", "meta",
+  ].join(",");
+  const NOISE_RE = /(^|[\s_-])(?:comments?|comment[-_]list|reply|respond|share|sharing|social|sidebar|related|related[-_]posts|recommend(?:ed|ation)?s?|advert(?:isement)?s?|adv|ads?|ad[-_]?box|banner|breadcrumbs?|crumbs?|toolbar|menu|nav|navbar|navigation|footer|header|pagination|pager|page[-_]nav|copyright|login|signin|register|subscribe|newsletter|qrcode|popup|modal|widget|tags?|rewards?|donate|sponsor|popover|dropdown|hidden|feedback|votes?|voting|ratings?|view[-_]tools|tools[-_]box|author[-_]ext|warning[-_]info|ai[-_]?detection|gift)([\s_-]|$)/i;
+  const BLOCK_LINE_RE = /^(p|div|section|article|li|h[1-6]|blockquote|pre|tr|figcaption)$/;
 
-  const VERSION = "__VERSION__";
+  const normalize = (s) => String(s == null ? "" : s).replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+  const escapeHtml = (s) => String(s == null ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+  function cleanInline(el) {
+    const nodes = [el].concat(Array.prototype.slice.call(el.querySelectorAll("*")));
+    for (const n of nodes) {
+      for (const a of Array.prototype.slice.call(n.attributes)) {
+        const name = a.name.toLowerCase();
+        if (name === "style" || name === "class" || name === "id" || name.startsWith("on")) {
+          n.removeAttribute(a.name);
+        } else if ((name === "href" || name === "src") && /^\s*(javascript|vbscript|data):/i.test(a.value)) {
+          n.removeAttribute(a.name);
+        }
+      }
+    }
+  }
+
+  // 一些老论坛把整层正文塞进 <pre>，用空 <p></p> 当段落分隔；不能因含空 p 就整块跳过。
+  // 这类 pre 里的文字按行还原成独立段落，并剔除夹在其中的编辑标记和纯链接导航。
+  function preBlocks(pre) {
+    const out = [];
+    let buf = "";
+    const isEdit = (t) => /^(?:版主|楼主|管理员)[:：].*\d{4}[-_年].*编辑$/.test(t) ||
+      /^本帖最后由.{1,40}编辑$/.test(t);
+    const addText = (raw) => {
+      for (const line of String(raw || "").split(/\r?\n/)) {
+        const text = normalize(line);
+        if (text && !isEdit(text)) out.push({ tag: "p", text, html: escapeHtml(text) });
+      }
+    };
+    const flush = () => { if (buf) addText(buf); buf = ""; };
+    const inlineNoise = (el) => {
+      const text = normalize(el.textContent);
+      if (!text) return false;
+      if (isEdit(text)) return true;
+      const links = el.querySelectorAll("a");
+      if (links.length >= 2) {
+        let linked = 0;
+        links.forEach((a) => { linked += normalize(a.textContent).length; });
+        if (linked / text.length >= 0.8) return true;
+      }
+      return false;
+    };
+    function walk(node) {
+      if (node.nodeType === 3) {
+        buf += String(node.nodeValue || "").replace(/\u00a0/g, " ");
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      const tag = node.tagName.toLowerCase();
+      if (/^(script|style|noscript|template|iframe|object|embed|svg|canvas|button|input|select|textarea|img|picture|video|audio)$/.test(tag)) return;
+      if (tag === "br") { flush(); return; }
+      if (BLOCK_LINE_RE.test(tag)) {
+        flush();
+        addText(node.textContent);
+        flush();
+        return;
+      }
+      if (inlineNoise(node)) return;
+      buf += node.textContent || "";
+    }
+    for (const child of pre.childNodes) walk(child);
+    flush();
+    return out;
+  }
+
+  // 收集"叶子块"：不含其他块级子元素的段落/标题/列表项等，避免父容器重复计文。
+  function collectBlocks(container) {
+    const out = [];
+    const els = container.querySelectorAll(BLOCK_SEL);
+    for (const el of els) {
+      const tag = el.tagName.toLowerCase();
+      if (tag !== "pre" && el.closest("pre")) continue;
+      if (tag === "pre" && el.querySelector(BLOCK_SEL)) {
+        out.push(...preBlocks(el));
+        continue;
+      }
+      if (el.querySelector(BLOCK_SEL)) continue;
+      cleanInline(el);
+      const html = el.innerHTML.trim();
+      if (!html) continue;
+      // 段落里用 <br> 分行的，拆成独立行，章节标题才不会和正文粘在一起。
+      if (tag !== "pre" && !/^h[1-6]$/.test(tag) && /<br\b/i.test(html)) {
+        for (const seg of html.split(/<br\s*\/?>/i)) {
+          const piece = seg.trim();
+          if (!piece) continue;
+          const tmp = el.ownerDocument.createElement("div");
+          tmp.innerHTML = piece;
+          const text = normalize(tmp.textContent);
+          if (text) out.push({ tag, text, html: piece });
+        }
+      } else {
+        const text = normalize(el.textContent);
+        if (text) out.push({ tag, text, html });
+      }
+    }
+    return out;
+  }
+
+  function fallbackLines(container) {
+    const parts = [];
+    (function walk(node) {
+      if (node.nodeType === 3) {
+        parts.push(node.nodeValue);
+      } else if (node.nodeType === 1) {
+        const tag = node.tagName.toLowerCase();
+        if (tag === "br") {
+          parts.push("\n");
+          return;
+        }
+        const block = BLOCK_LINE_RE.test(tag);
+        if (block) parts.push("\n");
+        for (const child of node.childNodes) walk(child);
+        if (block) parts.push("\n");
+      }
+    })(container);
+    return parts.join("")
+      .replace(/\u00a0/g, " ")
+      .split(/\n+/)
+      .map((line) => line.replace(/[ \t]+/g, " ").trim())
+      .filter(Boolean)
+      .map((line) => ({ tag: "p", text: line, html: escapeHtml(line) }));
+  }
+
+  let title = normalize(document.title);
+  if (!title) {
+    const h1 = document.querySelector("h1");
+    title = h1 ? normalize(h1.textContent) : "";
+  }
+  const url = location.href;
+
+  if (!document.body) return { title: title || "未命名文章", url, blocks: [] };
+  const clone = document.body.cloneNode(true);
+
+  clone.querySelectorAll(DROP_SEL).forEach((el) => el.remove());
+  clone.querySelectorAll('[hidden],[aria-hidden="true"]').forEach((el) => el.remove());
+  clone.querySelectorAll("*").forEach((el) => {
+    const style = el.getAttribute("style") || "";
+    if (/display\s*:\s*none|visibility\s*:\s*hidden/i.test(style)) {
+      el.remove();
+      return;
+    }
+    if (el === clone) return;
+    const id = el.getAttribute("id") || "";
+    const cls = el.getAttribute("class") || "";
+    if ((id && NOISE_RE.test(id)) || (cls && NOISE_RE.test(cls))) el.remove();
+  });
+
+  let best = null;
+  for (const el of clone.querySelectorAll(CANDIDATE_SEL)) {
+    const blocks = collectBlocks(el);
+    const score = blocks.reduce((n, b) => n + b.text.length, 0);
+    if (score > 0 && (!best || score > best.score)) best = { el, blocks, score };
+  }
+
+  let blocks;
+  if (best && best.score >= 50) {
+    blocks = best.blocks;
+  } else {
+    blocks = collectBlocks(clone);
+    if (!blocks.length) blocks = fallbackLines(clone);
+  }
+
+  return { title: title || "未命名文章", url, blocks };
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { extractArticle };
+}
+
+
+  const VERSION = "1.0.1";
   const STORE_KEY = "wonderpen-web-clipper-userscript";
   const HOST_ID = "wonderpen-web-clipper-userscript-host";
-  const PANEL_CSS = __PANEL_CSS_JSON__;
-  const PANEL_HTML = __PANEL_HTML_JSON__;
+  const PANEL_CSS = ":host {\n  --bg: #f5f4f8;\n  --card: #ffffff;\n  --text: #1f1c2e;\n  --muted: #6f6a80;\n  --line: #e6e2ef;\n  --accent: #5b46d9;\n  --accent-weak: #efecff;\n  --ok: #16835b;\n  --warn: #a86a12;\n  --err: #c33a3a;\n}\n\n* { box-sizing: border-box; }\n\nbody {\n  width: 420px;\n  margin: 0;\n  padding: 14px;\n  background: var(--bg);\n  color: var(--text);\n  font: 13px/1.55 \"Segoe UI\", \"Microsoft YaHei UI\", \"PingFang SC\", sans-serif;\n}\n\nh1 { margin: 0; font-size: 15px; font-weight: 650; }\n\n.top {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 10px;\n  margin-bottom: 10px;\n}\n\n.brand { display: flex; align-items: center; gap: 9px; }\n\n.logo {\n  display: grid;\n  place-items: center;\n  width: 32px;\n  height: 32px;\n  border-radius: 9px;\n  background: var(--accent);\n  color: #fff;\n  font-size: 16px;\n  font-weight: 700;\n}\n\n.sub { margin: 0; font-size: 11px; color: var(--muted); }\n\n.conn { display: flex; align-items: center; gap: 6px; max-width: 190px; font-size: 12px; color: var(--muted); text-align: right; }\n.dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #b9b5c7; }\n.dot.ok { background: var(--ok); }\n.dot.warn { background: var(--warn); }\n.dot.err { background: var(--err); }\n\n.tabs {\n  display: flex;\n  gap: 4px;\n  margin-bottom: 10px;\n  padding: 3px;\n  border-radius: 9px;\n  background: #e9e6f2;\n}\n.tab {\n  flex: 1;\n  height: 31px;\n  padding: 0 10px;\n  border: 0;\n  border-radius: 7px;\n  background: transparent;\n  color: var(--muted);\n  font: inherit;\n  font-weight: 600;\n  cursor: pointer;\n}\n.tab[aria-selected=\"true\"] {\n  background: #fff;\n  color: var(--accent);\n  box-shadow: 0 1px 3px rgba(31, 28, 46, .14);\n}\n.tab:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }\n\n.card {\n  margin-bottom: 10px;\n  padding: 11px 12px;\n  border: 1px solid var(--line);\n  border-radius: 10px;\n  background: var(--card);\n}\n\n.settings summary { cursor: pointer; font-weight: 600; user-select: none; }\n.settings[open] summary { margin-bottom: 8px; }\n.hint { color: var(--muted); font-size: 11px; font-weight: 400; }\n\n.field { margin-bottom: 8px; }\n.field label, .field-label { display: block; margin-bottom: 3px; color: var(--muted); font-size: 12px; }\n.field input {\n  width: 100%;\n  height: 31px;\n  padding: 4px 8px;\n  border: 1px solid var(--line);\n  border-radius: 7px;\n  background: #fff;\n  color: var(--text);\n  font: inherit;\n}\n.field input:focus, .tree-trigger:focus-visible { outline: 2px solid var(--accent-weak); border-color: var(--accent); }\n.port input { width: 110px; }\n\n.shortcut-row { display: flex; align-items: center; gap: 8px; margin: 8px 0; }\n.shortcut-row kbd {\n  display: flex;\n  flex: 1;\n  align-items: center;\n  min-height: 31px;\n  padding: 5px 9px;\n  border: 1px solid var(--line);\n  border-bottom-width: 2px;\n  border-radius: 7px;\n  background: #faf9fd;\n  color: var(--text);\n  font: 600 12px/1.4 Consolas, \"Microsoft YaHei UI\", monospace;\n}\n.shortcut-row kbd.unset { color: var(--muted); font: inherit; }\n#chapterRulesInput {\n  display: block;\n  width: 100%;\n  min-height: 132px;\n  padding: 8px;\n  border: 1px solid var(--line);\n  border-radius: 7px;\n  background: #fff;\n  color: var(--text);\n  font: 12px/1.55 Consolas, \"Microsoft YaHei UI\", monospace;\n  resize: vertical;\n}\n#chapterRulesInput:focus { outline: 2px solid var(--accent-weak); border-color: var(--accent); }\n.rules-actions { justify-content: space-between; margin-top: 7px; }\n\n.row { display: flex; align-items: center; gap: 8px; }\n.row.head { justify-content: space-between; margin-bottom: 5px; }\n.row label, .label { font-weight: 600; }\n\n.tree-picker { position: relative; flex: 1; min-width: 0; }\n.tree-trigger {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 6px;\n  width: 100%;\n  height: 31px;\n  padding: 4px 8px;\n  border: 1px solid var(--line);\n  border-radius: 7px;\n  background: #fff;\n  color: var(--text);\n  font: inherit;\n  text-align: left;\n  cursor: pointer;\n}\n.tree-trigger-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.tree-caret { flex: none; color: var(--muted); font-size: 11px; transition: transform .12s ease; }\n.tree-trigger[aria-expanded=\"true\"] .tree-caret { transform: rotate(180deg); }\n.tree-menu {\n  position: absolute;\n  z-index: 10;\n  top: calc(100% + 4px);\n  left: 0;\n  right: 0;\n  max-height: 240px;\n  padding: 4px;\n  overflow-y: auto;\n  border: 1px solid var(--line);\n  border-radius: 8px;\n  background: #fff;\n  box-shadow: 0 8px 24px rgba(31, 28, 46, .14);\n}\n.tree-node {\n  display: flex;\n  align-items: center;\n  min-height: 30px;\n  border-radius: 5px;\n  cursor: pointer;\n}\n.tree-node:hover { background: #f5f3fb; }\n.tree-node:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }\n.tree-node[aria-selected=\"true\"] { background: var(--accent-weak); color: var(--accent); font-weight: 600; }\n.tree-twisty {\n  flex: none;\n  display: grid;\n  place-items: center;\n  width: 24px;\n  height: 28px;\n  padding: 0;\n  border: 0;\n  border-radius: 4px;\n  background: transparent;\n  color: var(--muted);\n  font: 10px/1 \"Segoe UI Symbol\", sans-serif;\n  cursor: pointer;\n}\n.tree-twisty:hover { background: #e9e5f4; color: var(--text); }\n.tree-twisty:focus-visible { outline: 2px solid var(--accent); }\n.tree-twisty.placeholder { pointer-events: none; visibility: hidden; }\n.tree-label { flex: 1; min-width: 0; padding: 4px 8px 4px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n\n.btn {\n  height: 31px;\n  padding: 0 12px;\n  border: 1px solid transparent;\n  border-radius: 7px;\n  font: inherit;\n  cursor: pointer;\n}\n.btn:disabled { cursor: not-allowed; opacity: .5; }\n.btn.primary { width: 100%; height: 36px; background: var(--accent); color: #fff; font-weight: 600; }\n.btn.ghost { border-color: var(--line); background: #fff; color: var(--text); }\n.btn.icon { flex: none; width: 32px; padding: 0; border-color: var(--line); background: #fff; font-size: 16px; }\n.btn.link { height: auto; padding: 0; background: none; color: var(--accent); font-size: 12px; }\n.btn.link:disabled { opacity: .4; }\n\n.page-title {\n  margin: 0 0 2px;\n  font-size: 14px;\n  font-weight: 600;\n  overflow-wrap: anywhere;\n  display: -webkit-box;\n  -webkit-line-clamp: 2;\n  -webkit-box-orient: vertical;\n  overflow: hidden;\n}\n.meta { margin: 0 0 6px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }\n.summary { margin: 0 0 4px; color: var(--accent); font-weight: 600; }\n\n.chapters {\n  max-height: 168px;\n  margin: 6px 0 0;\n  padding: 0 0 0 22px;\n  overflow-y: auto;\n  font-size: 12px;\n}\n.chapters li { padding: 3px 0; border-top: 1px dashed var(--line); }\n.chapters li:first-child { border-top: 0; }\n.chapters .ch-title { overflow-wrap: anywhere; }\n.chapters .ch-meta { float: right; margin-left: 8px; color: var(--muted); font-size: 11px; }\n.chapters li.skip .ch-title { color: var(--muted); text-decoration: line-through; }\n\n.check { display: flex; align-items: flex-start; gap: 6px; margin-bottom: 9px; color: var(--muted); font-size: 12px; cursor: pointer; }\n.check input { margin-top: 3px; }\n.msg { margin: 6px 0 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }\n.msg.ok { color: var(--ok); }\n.msg.err { color: var(--err); }\n\n.results { margin: 7px 0 0; padding: 0; list-style: none; max-height: 110px; overflow-y: auto; font-size: 12px; }\n.results li { padding: 2px 0; overflow-wrap: anywhere; }\n.results li.bad { color: var(--err); }\n.results li.good::before { content: \"✓ \"; color: var(--ok); }\n.results li.bad::before { content: \"✗ \"; }\n\n:host { all: initial; }\n.wp-backdrop { position: fixed; inset: 0; z-index: 1; background: rgba(20, 17, 35, .28); pointer-events: auto; }\n.wp-backdrop[hidden], .wp-panel[hidden] { display: none; }\n.wp-panel {\n  position: fixed;\n  top: 12px;\n  right: 12px;\n  z-index: 2;\n  width: 420px;\n  max-width: calc(100vw - 24px);\n  max-height: calc(100vh - 24px);\n  max-height: calc(100dvh - 24px);\n  overflow-y: auto;\n  border: 1px solid rgba(31, 28, 46, .08);\n  border-radius: 14px;\n  background: var(--bg);\n  color: var(--text);\n  box-shadow: 0 18px 50px rgba(20, 17, 35, .28);\n  font: 13px/1.55 \"Segoe UI\", \"Microsoft YaHei UI\", \"PingFang SC\", sans-serif;\n  pointer-events: auto;\n  overscroll-behavior: contain;\n}\n.wp-panel:focus { outline: none; }\n.wp-launcher {\n  position: fixed;\n  right: 18px;\n  bottom: 18px;\n  z-index: 3;\n  display: grid;\n  place-items: center;\n  width: 42px;\n  height: 42px;\n  padding: 0;\n  border: 0;\n  border-radius: 50%;\n  background: #5b46d9;\n  color: #fff;\n  box-shadow: 0 6px 20px rgba(31, 28, 46, .28);\n  font: 700 18px/1 \"Segoe UI\", \"Microsoft YaHei UI\", sans-serif;\n  cursor: pointer;\n  pointer-events: auto;\n  transition: transform .12s ease, box-shadow .12s ease;\n}\n.wp-launcher:hover { transform: translateY(-2px); box-shadow: 0 9px 24px rgba(31, 28, 46, .34); }\n.wp-launcher:focus-visible { outline: 3px solid rgba(91, 70, 217, .38); outline-offset: 3px; }\n.wp-launcher[aria-expanded=\"true\"] { background: #4936bd; }\n.wp-launcher:disabled { opacity: .6; cursor: wait; transform: none; }\n.wp-launcher-mark { pointer-events: none; }\n.top-actions { display: flex; align-items: center; gap: 6px; min-width: 0; }\n.top-actions .conn { min-width: 0; }\n.close-btn { flex: none; color: var(--muted); font-size: 18px; line-height: 1; }\n.close-btn:hover { color: var(--text); background: #f5f3fb; }\n.shortcut-row { margin: 4px 0 6px; }\n@media (prefers-reduced-motion: reduce) {\n  .wp-launcher, .tree-caret { transition: none; }\n}\n";
+  const PANEL_HTML = "<div id=\"backdrop\" class=\"wp-backdrop\" hidden></div>\n<button id=\"launcher\" class=\"wp-launcher\" type=\"button\" aria-label=\"打开妙笔网页剪藏\" aria-expanded=\"false\" aria-controls=\"panel\" title=\"妙笔网页剪藏（Alt+Shift+J）\">\n  <span class=\"wp-launcher-mark\" aria-hidden=\"true\">笔</span>\n</button>\n<div id=\"panel\" class=\"wp-panel\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"clipTitle\" hidden>\n  <header class=\"top\">\n    <div class=\"brand\">\n      <span class=\"logo\" aria-hidden=\"true\">笔</span>\n      <div>\n        <h1 id=\"clipTitle\">妙笔网页剪藏</h1>\n        <p class=\"sub\">网页正文 → WonderPen 分章</p>\n      </div>\n    </div>\n    <div class=\"top-actions\">\n      <div class=\"conn\"><span id=\"connDot\" class=\"dot\"></span><span id=\"connText\">未连接</span></div>\n      <button id=\"closeBtn\" class=\"btn icon close-btn\" type=\"button\" aria-label=\"关闭剪藏窗口\" title=\"关闭\">×</button>\n    </div>\n  </header>\n\n  <nav class=\"tabs\" role=\"tablist\" aria-label=\"剪藏设置\">\n    <button id=\"tabClip\" class=\"tab\" type=\"button\" role=\"tab\" aria-selected=\"true\" aria-controls=\"panelClip\">剪藏</button>\n    <button id=\"tabSettings\" class=\"tab\" type=\"button\" role=\"tab\" aria-selected=\"false\" aria-controls=\"panelSettings\" tabindex=\"-1\">设置</button>\n  </nav>\n\n  <div id=\"panelSettings\" role=\"tabpanel\" aria-labelledby=\"tabSettings\" hidden>\n  <details id=\"settings\" class=\"card settings\">\n    <summary>连接设置 <span class=\"hint\">WonderPen 需已运行并开启 API</span></summary>\n    <div class=\"field\">\n      <label for=\"tokenInput\">API 令牌</label>\n      <input id=\"tokenInput\" type=\"password\" placeholder=\"从 WonderPen 设置里的 API 页面复制\" autocomplete=\"off\" spellcheck=\"false\">\n    </div>\n    <div class=\"field port\">\n      <label for=\"portInput\">本地端口</label>\n      <input id=\"portInput\" type=\"number\" min=\"1\" max=\"65535\" step=\"1\" value=\"8022\">\n    </div>\n    <button id=\"saveBtn\" class=\"btn ghost\" type=\"button\">保存并连接</button>\n    <p id=\"settingsMsg\" class=\"msg\"></p>\n  </details>\n\n  <section class=\"card\" aria-labelledby=\"shortcutTitle\">\n    <div class=\"row head\">\n      <span id=\"shortcutTitle\" class=\"label\">唤起快捷键</span>\n      <button id=\"shortcutResetBtn\" class=\"btn link\" type=\"button\">恢复默认</button>\n    </div>\n    <div class=\"shortcut-row\">\n      <kbd id=\"shortcutKeys\">Alt+Shift+J</kbd>\n      <button id=\"shortcutBtn\" class=\"btn ghost\" type=\"button\">修改快捷键</button>\n    </div>\n    <p class=\"hint\">在要剪藏的网页上按这组快捷键即可打开窗口。点「修改快捷键」后直接按新的组合键（至少包含 Ctrl 或 Alt，不要用 Ctrl+Alt），按 Esc 取消。</p>\n    <p id=\"shortcutMsg\" class=\"msg\" role=\"status\"></p>\n  </section>\n\n  <section class=\"card\" aria-labelledby=\"rulesTitle\">\n    <div class=\"row head\">\n      <label id=\"rulesTitle\" for=\"chapterRulesInput\" class=\"label\">章节标题识别规则</label>\n      <button id=\"resetRulesBtn\" class=\"btn link\" type=\"button\">恢复内置默认</button>\n    </div>\n    <textarea id=\"chapterRulesInput\" rows=\"8\" maxlength=\"4000\" spellcheck=\"false\" placeholder=\"每行一条，例如：第1章、1、、（1）\"></textarea>\n    <div class=\"row rules-actions\">\n      <button id=\"saveRulesBtn\" class=\"btn ghost\" type=\"button\">保存并应用</button>\n      <span id=\"rulesState\" class=\"hint\"></span>\n    </div>\n    <p class=\"hint\">每行一条，也可用逗号、分号分隔。模板里的数字（如「第1章」「第一章」「一章」「1、」「（1）」）代表任意编号，也可写 * 或 {编号}；其余文字按原样匹配。留空保存则恢复内置规则。</p>\n    <p id=\"rulesMsg\" class=\"msg\" role=\"status\"></p>\n  </section>\n  </div>\n\n  <div id=\"panelClip\" role=\"tabpanel\" aria-labelledby=\"tabClip\">\n  <section class=\"card\">\n    <div class=\"row head\">\n      <span class=\"label\">上传到</span>\n      <span id=\"libText\" class=\"hint\"></span>\n    </div>\n    <div class=\"field\">\n      <label for=\"mainTitleInput\">主文档名称</label>\n      <input id=\"mainTitleInput\" type=\"text\" maxlength=\"1000\" placeholder=\"输入主文档名，例如：斗破苍穹\" autocomplete=\"off\" spellcheck=\"false\">\n    </div>\n    <div class=\"field\">\n      <span class=\"field-label\" id=\"parentLabel\">存放位置</span>\n      <div class=\"row\">\n        <div class=\"tree-picker\" id=\"parentPicker\">\n          <button id=\"parentTrigger\" class=\"tree-trigger\" type=\"button\" aria-haspopup=\"tree\" aria-expanded=\"false\" aria-controls=\"parentMenu\" aria-labelledby=\"parentLabel parentTriggerText\">\n            <span id=\"parentTriggerText\" class=\"tree-trigger-text\">根目录（不放进其他文档）</span>\n            <span class=\"tree-caret\" aria-hidden=\"true\">▾</span>\n          </button>\n          <div id=\"parentMenu\" class=\"tree-menu\" role=\"tree\" aria-label=\"主文档存放位置\" hidden></div>\n        </div>\n        <button id=\"refreshBtn\" class=\"btn icon\" type=\"button\" title=\"刷新文档目录\" aria-label=\"刷新文档目录\">↻</button>\n      </div>\n    </div>\n    <p class=\"hint\">输入的名称会作为主文档；识别到的章节按顺序放到这个主文档下面。存放位置决定主文档放在哪里。</p>\n  </section>\n\n  <section class=\"card\">\n    <div class=\"row head\">\n      <span class=\"label\">识别结果</span>\n      <button id=\"rescanBtn\" class=\"btn link\" type=\"button\">重新识别</button>\n    </div>\n    <p id=\"pageTitle\" class=\"page-title\">打开剪藏窗口后识别当前网页…</p>\n    <p id=\"pageMeta\" class=\"meta\"></p>\n    <p id=\"summary\" class=\"summary\"></p>\n    <ol id=\"chapterList\" class=\"chapters\" hidden></ol>\n  </section>\n\n  <section class=\"card actions\">\n    <label class=\"check\">\n      <input id=\"skipExisting\" type=\"checkbox\" checked>\n      <span>主文档下已有同名章节时跳过（避免重复上传）</span>\n    </label>\n    <button id=\"uploadBtn\" class=\"btn primary\" type=\"button\" disabled>上传到 WonderPen</button>\n    <p id=\"planHint\" class=\"msg\"></p>\n    <p id=\"statusMsg\" class=\"msg\" role=\"status\"></p>\n    <ul id=\"uploadResult\" class=\"results\" hidden></ul>\n  </section>\n  </div>\n</div>\n";
 
   const DEFAULT_SHORTCUT = Object.freeze({ code: "KeyJ", ctrl: false, alt: true, shift: true });
   const MODIFIER_KEYS = new Set(["Control", "Shift", "Alt", "Meta", "AltGraph", "CapsLock", "NumLock", "ScrollLock", "Fn", "OS"]);

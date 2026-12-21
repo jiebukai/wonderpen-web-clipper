@@ -1,5 +1,4 @@
 node_modules/
-_build_userscript/chrome-panel.png
 release/
 *.log
 .DS_Store

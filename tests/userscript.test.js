@@ -5,7 +5,16 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { JSDOM, VirtualConsole } = require("jsdom");
 
-const SCRIPT = fs.readFileSync(path.resolve(__dirname, "../dist/wonderpen-web-clipper.user.js"), "utf8");
+const SCRIPT = fs.readFileSync(path.resolve(__dirname, "../wonderpen-web-clipper.user.js"), "utf8");
+
+test("用户脚本：公开仓库安装、更新与反馈元数据", () => {
+  const raw = "https://raw.githubusercontent.com/jiebukai/wonderpen-web-clipper/main/wonderpen-web-clipper.user.js";
+  assert.match(SCRIPT, /\/\/ @namespace\s+https:\/\/github\.com\/jiebukai\/wonderpen-web-clipper\r?\n/);
+  assert.ok(SCRIPT.includes("// @downloadURL  " + raw));
+  assert.ok(SCRIPT.includes("// @updateURL    " + raw));
+  assert.ok(SCRIPT.includes("// @supportURL   https://github.com/jiebukai/wonderpen-web-clipper/issues"));
+  assert.ok(SCRIPT.includes("// @homepageURL  https://github.com/jiebukai/wonderpen-web-clipper"));
+});
 
 const PAGE_HTML = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>测试书页 - 小站</title></head>
 <body>

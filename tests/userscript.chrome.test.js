@@ -6,7 +6,7 @@ const http = require("node:http");
 const path = require("node:path");
 const { chromium } = require("playwright-core");
 
-const SCRIPT_PATH = path.resolve(__dirname, "../dist/wonderpen-web-clipper.user.js");
+const SCRIPT_PATH = path.resolve(__dirname, "../wonderpen-web-clipper.user.js");
 const CHROME_CANDIDATES = [
   process.env.CHROME_PATH,
   "C:/Program Files/Google/Chrome/Application/chrome.exe",
