@@ -124,6 +124,7 @@ test("真实 Chrome：Tampermonkey 用户脚本快捷键唤起、预览、树形
 
     const seed = {
       token: "browser-token", port: mock.port, target: null, skipExisting: true,
+      allowedUrls: `http://127.0.0.1:${mock.port}/`,
       chapterRules: "卷首语\n第一回\n尾声",
       shortcut: { code: "KeyJ", ctrl: false, alt: true, shift: true },
     };

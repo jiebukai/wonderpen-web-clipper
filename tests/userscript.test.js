@@ -9,7 +9,7 @@ const SCRIPT = fs.readFileSync(path.resolve(__dirname, "../wonderpen-web-clipper
 
 test("用户脚本：公开仓库安装、更新与反馈元数据", () => {
   const raw = "https://raw.githubusercontent.com/jiebukai/wonderpen-web-clipper/main/wonderpen-web-clipper.user.js";
-  assert.match(SCRIPT, /\/\/ @version\s+1\.1\.0\r?\n/);
+  assert.match(SCRIPT, /\/\/ @version\s+1\.2\.0\r?\n/);
   assert.match(SCRIPT, /\/\/ @namespace\s+wonderpen-web-clipper\r?\n/);
   assert.ok(SCRIPT.includes("// @downloadURL  " + raw));
   assert.ok(SCRIPT.includes("// @updateURL    " + raw));
@@ -50,12 +50,12 @@ function findNode(nodes, id) {
   return null;
 }
 
-function bootUserscript(seed) {
+function bootUserscript(seed, options = {}) {
   const errors = [];
   const virtualConsole = new VirtualConsole();
   virtualConsole.on("jsdomError", (err) => errors.push(err));
   const dom = new JSDOM(PAGE_HTML, {
-    url: "https://example.test/read/1",
+    url: options.url || "https://example.test/read/1",
     runScripts: "dangerously",
     pretendToBeVisual: true,
     virtualConsole,
@@ -144,9 +144,13 @@ function bootUserscript(seed) {
 
   window.eval(SCRIPT + "\n//# sourceURL=wonderpen-web-clipper.user.js");
   const host = document.getElementById("wonderpen-web-clipper-userscript-host");
-  assert.ok(host, "脚本应挂载 Shadow DOM 宿主");
-  const shadow = host.shadowRoot;
-  const q = (id) => shadow.getElementById(id);
+  if (options.expectHost !== false) assert.ok(host, "脚本应挂载 Shadow DOM 宿主");
+  const shadow = host ? host.shadowRoot : null;
+  const q = (id) => {
+    const current = document.getElementById("wonderpen-web-clipper-userscript-host");
+    assert.ok(current && current.shadowRoot, "脚本尚未挂载 Shadow DOM 宿主");
+    return current.shadowRoot.getElementById(id);
+  };
 
   function keydown(target, code, key, mods = {}) {
     const event = new window.KeyboardEvent("keydown", {
@@ -174,7 +178,7 @@ test("用户脚本：快捷键唤起、自定义分章、树形存放位置、�
   const app = bootUserscript({
     __exists: true,
     value: {
-      token: "test-token", port: 8022, target: null, skipExisting: true,
+      token: "test-token", port: 8022, target: null, skipExisting: true, allowedUrls: "https://example.test/",
       chapterRules: "卷首语\n第一回\n尾声",
       shortcut: { code: "KeyJ", ctrl: false, alt: true, shift: true },
     },
@@ -345,7 +349,7 @@ test("用户脚本：悬浮按钮开关可隐藏、恢复并记住位置，隐�
   const app = bootUserscript({
     __exists: true,
     value: {
-      token: "test-token", port: 8022, target: null, skipExisting: true,
+      token: "test-token", port: 8022, target: null, skipExisting: true, allowedUrls: "https://example.test/",
       shortcut: { code: "KeyJ", ctrl: false, alt: true, shift: true },
       showLauncher: false, launcherPos: { left: 120, top: 72 },
     },
@@ -390,7 +394,7 @@ test("用户脚本：无令牌时引导到设置页；修改规则实时生效�
   const app = bootUserscript({
     __exists: true,
     value: {
-      token: "", port: 8022, target: null, skipExisting: true, chapterRules: "",
+      token: "", port: 8022, target: null, skipExisting: true, chapterRules: "", allowedUrls: "https://example.test/",
       shortcut: { code: "KeyJ", ctrl: false, alt: true, shift: true },
     },
   });
@@ -450,6 +454,83 @@ test("用户脚本：无令牌时引导到设置页；修改规则实时生效�
   assert.equal(q("tabSettings").getAttribute("aria-selected"), "true");
   assert.equal(q("panelSettings").hidden, false);
 
+  assert.equal(errors.length, 0, "脚本不应产生运行时错误：" + errors.map(String).join("\n"));
+  window.close();
+});
+
+test("用户脚本：网址白名单为空时不注入；可从菜单打开设置；网址匹配与持久化生效", async () => {
+  const app = bootUserscript({
+    __exists: true,
+    value: {
+      token: "", port: 8022, target: null, skipExisting: true,
+      shortcut: { code: "KeyJ", ctrl: false, alt: true, shift: true },
+      allowedUrls: "",
+    },
+  }, { expectHost: false });
+  const { window, document, q, store, keydown, waitFor, errors, getMenu } = app;
+  const hostId = "wonderpen-web-clipper-userscript-host";
+
+  assert.equal(document.getElementById(hostId), null, "未设置生效网址时不应挂载界面");
+  assert.equal(getMenu().name, "打开妙笔网页剪藏");
+  const ignored = keydown(window, "KeyJ", "j", { alt: true, shift: true });
+  assert.equal(ignored.defaultPrevented, false, "未启用页面不应拦截快捷键");
+  assert.equal(document.getElementById(hostId), null, "未启用页面按快捷键也不应注入界面");
+
+  // 未启用页面仍可从 Tampermonkey 菜单打开设置，避免填错网址后无法修改。
+  getMenu().callback();
+  const host = document.getElementById(hostId);
+  assert.ok(host, "菜单应能临时挂载设置界面");
+  assert.equal(q("panel").hidden, false);
+  assert.equal(q("tabSettings").getAttribute("aria-selected"), "true");
+  assert.equal(q("panelSettings").hidden, false);
+  assert.equal(q("panelClip").hidden, true);
+  assert.equal(q("launcher").hidden, true, "未启用页面不显示悬浮按钮");
+  assert.equal(q("allowedUrlsInput").value, "");
+  assert.match(q("urlsState").textContent, /未设置/);
+
+  const input = q("allowedUrlsInput");
+  const save = q("saveUrlsBtn");
+  input.value = "ftp://example.test/";
+  save.click();
+  assert.match(q("urlsMsg").textContent, /仅支持 http\/https/);
+  assert.equal(store.value.allowedUrls, "", "无效网址不应保存");
+
+  input.value = "https://example.test/read";
+  save.click();
+  assert.equal(store.value.allowedUrls, "https://example.test/read");
+  assert.equal(q("launcher").hidden, false, "当前页面匹配路径前缀后应立即显示按钮");
+  assert.match(q("urlsState").textContent, /已保存 1 个网址/);
+  assert.match(q("urlsMsg").textContent, /当前页面已启用/);
+  q("closeBtn").click();
+  keydown(window, "KeyJ", "j", { alt: true, shift: true });
+  assert.equal(q("panel").hidden, false, "启用后快捷键应打开面板");
+  q("tabClip").click();
+  assert.equal(q("panelClip").hidden, false);
+
+  // 带查询参数的网址精确匹配；查询不同则不匹配当前页。
+  q("tabSettings").click();
+  input.value = "https://example.test/read/1?chapter=2#frag";
+  save.click();
+  assert.equal(store.value.allowedUrls, "https://example.test/read/1?chapter=2");
+  assert.equal(q("launcher").hidden, true, "查询参数不匹配时应隐藏按钮");
+  assert.equal(q("tabSettings").getAttribute("aria-selected"), "true");
+  assert.match(q("urlsMsg").textContent, /当前页面不在生效网址内/);
+  q("closeBtn").click();
+  const disabledKey = keydown(window, "KeyJ", "j", { alt: true, shift: true });
+  assert.equal(disabledKey.defaultPrevented, false, "取消启用后不应拦截快捷键");
+  assert.equal(q("panel").hidden, true, "停用页面快捷键不应打开面板");
+
+  // 清空后恢复为任何网页都不注入，但菜单入口仍在。
+  getMenu().callback();
+  assert.equal(q("panel").hidden, false);
+  input.value = "   ";
+  save.click();
+  assert.equal(store.value.allowedUrls, "");
+  assert.equal(q("launcher").hidden, true);
+  assert.match(q("urlsMsg").textContent, /已清空/);
+  q("closeBtn").click();
+  const clearedKey = keydown(window, "KeyJ", "j", { alt: true, shift: true });
+  assert.equal(clearedKey.defaultPrevented, false, "清空白名单后不应拦截快捷键");
   assert.equal(errors.length, 0, "脚本不应产生运行时错误：" + errors.map(String).join("\n"));
   window.close();
 });
