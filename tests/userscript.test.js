@@ -9,7 +9,7 @@ const SCRIPT = fs.readFileSync(path.resolve(__dirname, "../wonderpen-web-clipper
 
 test("用户脚本：公开仓库安装、更新与反馈元数据", () => {
   const raw = "https://raw.githubusercontent.com/jiebukai/wonderpen-web-clipper/main/wonderpen-web-clipper.user.js";
-  assert.match(SCRIPT, /\/\/ @version\s+1\.2\.3\r?\n/);
+  assert.match(SCRIPT, /\/\/ @version\s+1\.2\.5\r?\n/);
   assert.match(SCRIPT, /\/\/ @namespace\s+wonderpen-web-clipper\r?\n/);
   assert.ok(SCRIPT.includes("// @downloadURL  " + raw));
   assert.ok(SCRIPT.includes("// @updateURL    " + raw));
@@ -54,7 +54,7 @@ function bootUserscript(seed, options = {}) {
   const errors = [];
   const virtualConsole = new VirtualConsole();
   virtualConsole.on("jsdomError", (err) => errors.push(err));
-  const dom = new JSDOM(PAGE_HTML, {
+  const dom = new JSDOM(options.pageHtml || PAGE_HTML, {
     url: options.url || "https://example.test/read/1",
     runScripts: "dangerously",
     pretendToBeVisual: true,
@@ -644,4 +644,94 @@ test("用户脚本：记住上一次使用的主文档名称，设置中关闭�
   assert.equal(app2.store.value.lastMainTitle, "第二次记住", "重新开启后应继续记住新的主文档名称");
   assert.equal(errors.length, 0, "脚本不应产生运行时错误：" + errors.map(String).join("\n"));
   window.close();
+});
+
+async function uploadExtracted(pageHtml, chapterRules = "") {
+  const seed = {
+    __exists: true,
+    value: {
+      token: "test-token", port: 8022, target: null, skipExisting: false,
+      allowedUrls: "https://example.test/", chapterRules,
+      rememberMainTitle: false,
+      shortcut: { code: "KeyJ", ctrl: false, alt: true, shift: true },
+    },
+  };
+  const app = bootUserscript(seed, { pageHtml });
+  const { window, q, keydown, waitFor, errors, created } = app;
+  keydown(window, "KeyJ", "j", { alt: true, shift: true });
+  await waitFor(() => /已连接/.test(q("connText").textContent), "连接成功");
+  q("mainTitleInput").value = "格式提取测试";
+  q("mainTitleInput").dispatchEvent(new window.Event("input", { bubbles: true, composed: true }));
+  q("uploadBtn").click();
+  await waitFor(() => /上传(?:完成|中断)/.test(q("statusMsg").textContent), "上传完成");
+  assert.match(q("statusMsg").textContent, /上传完成/);
+  assert.equal(errors.length, 0, "脚本不应产生运行时错误：" + errors.map(String).join("\n"));
+  window.close();
+  return created.filter((item) => item.relatedItemId);
+}
+
+test("用户脚本：提取时合并无缩进的段内硬折行，保留缩进、空行、句末和章节边界", async () => {
+  const pageHtml = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>硬折行格式测试</title></head>
+  <body><main><article class="post"><div class="entry-content"><section>
+    <h2>第一章 仲夏</h2>
+    <p>　　仲夏的早晨，阳光趁着窗帘的缝隙挤进了屋内。</p>
+    <p>　　脚心传来的瘙痒和哥哥的叫床声惹得她不耐烦地摇了摇头，让本就因睡觉而<br>散乱的秀发变得更乱了。</p>
+    <p>她没有缩进，但<strong>强调</strong><br>仍然属于同一段。</p>
+    <p>上一行没有标点<br>
+    　　<span>这一段有缩进。</span></p>
+    <p>上一行没有标点<br><br>空行之后另起一段。</p>
+    <p>第一句。<br>第二句独立成段。</p>
+    <p>This is a soft<br>wrapped line.</p>
+  </section></div></article></main></body></html>`;
+  const docs = await uploadExtracted(pageHtml);
+  assert.deepEqual(docs.map((d) => d.title), ["第一章 仲夏"]);
+  assert.equal(docs[0].content, [
+    "<p>仲夏的早晨，阳光趁着窗帘的缝隙挤进了屋内。</p>",
+    "<p>脚心传来的瘙痒和哥哥的叫床声惹得她不耐烦地摇了摇头，让本就因睡觉而散乱的秀发变得更乱了。</p>",
+    "<p>她没有缩进，但<strong>强调</strong>仍然属于同一段。</p>",
+    "<p>上一行没有标点</p>",
+    "<p><span>这一段有缩进。</span></p>",
+    "<p>上一行没有标点</p>",
+    "<p>空行之后另起一段。</p>",
+    "<p>第一句。</p>",
+    "<p>第二句独立成段。</p>",
+    "<p>This is a soft wrapped line.</p>",
+  ].join("\n"));
+});
+
+test("用户脚本：pre 和老式 div 兜底排版也按同一规则合并软折行", async () => {
+  const preHtml = `<!doctype html><html><head><meta charset="utf-8"><title>老论坛测试</title></head>
+  <body><article class="post"><pre>卷之一<br>山雨欲来，<br>风满楼。<br><br>风从山谷吹来，灯火摇晃。<br>　　院中一片寂静。<br>后来他推开门，看见<br>院中无人。<p></p>这一段是软<br>折行实验。</pre></article></body></html>`;
+  const preDocs = await uploadExtracted(preHtml, "卷之一");
+  assert.deepEqual(preDocs.map((d) => d.title), ["卷之一"]);
+  assert.equal(preDocs[0].content, [
+    "<p>山雨欲来，风满楼。</p>",
+    "<p>风从山谷吹来，灯火摇晃。</p>",
+    "<p>院中一片寂静。</p>",
+    "<p>后来他推开门，看见院中无人。</p>",
+    "<p>这一段是软折行实验。</p>",
+  ].join("\n"));
+
+  const fallbackHtml = '<!doctype html><html><head><meta charset="utf-8"><title>兜底测试</title></head><body><div class="wrap">第一章 风起<br>风从山谷吹来，灯火<br>摇晃，路人裹紧了衣裳。<br>第一句没有标点<br>　　缩进的下一行。<br>第一行未结束<br><br>空行之后另起一段。<br>上一句结束。<br>这一句另起一段。</div></body></html>';
+  const fallbackDocs = await uploadExtracted(fallbackHtml);
+  assert.deepEqual(fallbackDocs.map((d) => d.title), ["第一章 风起"]);
+  assert.equal(fallbackDocs[0].content, [
+    "<p>风从山谷吹来，灯火摇晃，路人裹紧了衣裳。</p>",
+    "<p>第一句没有标点</p>",
+    "<p>缩进的下一行。</p>",
+    "<p>第一行未结束</p>",
+    "<p>空行之后另起一段。</p>",
+    "<p>上一句结束。</p>",
+    "<p>这一句另起一段。</p>",
+  ].join("\n"));
+});
+
+test("用户脚本：便于排版的分隔标签和零宽字符不会吞掉章节标题", async () => {
+  const pageHtml = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>小说阅读</title></head>
+  <body><main><article class="post"><div class="entry-content">
+    <p>第01\u200b章：顾婉馨临阵脱逃<br style="line-height: 2">她推开门，看见屋里空无一人。窗外的雨声越来越密，远处亮起了一盏灯。</p>
+  </div></article></main></body></html>`;
+  const docs = await uploadExtracted(pageHtml);
+  assert.deepEqual(docs.map((d) => d.title), ["第01章：顾婉馨临阵脱逃"]);
+  assert.equal(docs[0].content, "<p>她推开门，看见屋里空无一人。窗外的雨声越来越密，远处亮起了一盏灯。</p>");
 });
